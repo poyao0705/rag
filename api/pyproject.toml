@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
     "alembic>=1.20.1",
+    "asgi-correlation-id>=5.0.1",
     "fastapi[standard]>=0.165.0",
     "httpx>=0.29.0",
     "psycopg[binary]>=3.3.9",
@@ -14,6 +15,7 @@ dependencies = [
     "sqlalchemy-paradedb>=0.17.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "sqlmodel>=0.0.50",
+    "structlog>=26.1.0",
 ]
 
 

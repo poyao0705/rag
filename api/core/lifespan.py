@@ -6,7 +6,9 @@ import httpx
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from core.config import settings
 from core.db import create_db_engine, create_sessionmaker
+from core.logging import setup_logging
 
 
 class State(TypedDict):
@@ -16,6 +18,9 @@ class State(TypedDict):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[State]:
+    env_id = settings.env_id
+    setup_logging(env_id)
+
     async with AsyncExitStack() as stack:
         # Register DB engine cleanup (runs on shutdown in reverse order)
         engine = create_db_engine()
