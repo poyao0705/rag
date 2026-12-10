@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-ai>=2.78.0",
     "pydantic-ai-harness[coder]>=0.78.0",
     "pydantic-settings>=2.16.3",
+    "pytest>=9.2.0",
     "sqlalchemy-paradedb>=0.17.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "sqlmodel>=0.0.50",
