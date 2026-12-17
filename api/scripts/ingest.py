@@ -18,7 +18,7 @@ from core.config import settings
 from core.db import create_db_engine, create_sessionmaker
 from core.embeddings import create_openai_client, embed_texts
 from core.logging import setup_logging
-from documents.schemas import (
+from documents.models import (
     Act,
     ActBase,
     Chunk,
