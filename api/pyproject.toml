@@ -3,27 +3,26 @@ name = "api"
 version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
-    "alembic>=1.20.1",
-    "asgi-correlation-id>=5.0.1",
-    "beautifulsoup4>=4.15.0",
-    "fastapi[standard]>=0.165.0",
-    "httpx>=0.29.0",
-    "psycopg[binary]>=3.3.9",
-    "pydantic>=2.14.4",
-    "pydantic-ai>=2.78.0",
-    "pydantic-ai-harness[coder]>=0.78.0",
-    "pydantic-settings>=2.16.3",
-    "pytest>=9.2.0",
-    "sqlalchemy-paradedb>=0.17.0",
-    "sqlalchemy[asyncio]>=2.1.9",
-    "sqlmodel>=0.0.50",
-    "structlog>=26.1.0",
+  "alembic>=1.20.1",
+  "asgi-correlation-id>=5.0.1",
+  "beautifulsoup4>=4.15.0",
+  "fastapi[standard]>=0.165.0",
+  "httpx>=0.29.0",
+  "langchain-text-splitters>=1.2.0",
+  "psycopg[binary]>=3.3.9",
+  "pydantic>=2.14.4",
+  "pydantic-ai>=2.78.0",
+  "pydantic-ai-harness[coder]>=0.78.0",
+  "pydantic-settings>=2.16.3",
+  "pytest>=9.2.0",
+  "sqlalchemy-paradedb>=0.17.0",
+  "sqlalchemy[asyncio]>=2.1.9",
+  "sqlmodel>=0.0.50",
+  "structlog>=26.1.0",
 ]
-
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-
 
 [tool.alembic]
 
@@ -42,9 +41,7 @@ script_location = "%(here)s/alembic"
 # file_template = "%%(year)d/%%(month).2d/%%(day).2d_%%(hour).2d%%(minute).2d_%%(second).2d_%%(rev)s_%%(slug)s"
 
 # additional paths to be prepended to sys.path. defaults to the current working directory.
-prepend_sys_path = [
-    "."
-]
+prepend_sys_path = ["."]
 
 # timezone to use when rendering the date within the migration file
 # as well as the filename.
@@ -73,7 +70,6 @@ prepend_sys_path = [
 #    "%(here)s/alembic/versions",
 #    "%(here)s/foo/bar"
 # ]
-
 
 # set to 'true' to search source files recursively
 # in each "version_locations" directory
@@ -108,4 +104,3 @@ prepend_sys_path = [
 # type = "exec"
 # executable = "ruff"
 # options = "check --fix REVISION_SCRIPT_FILENAME"
-
