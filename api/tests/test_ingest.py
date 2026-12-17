@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import Delete, Select
 
 from core.embeddings import EMBEDDING_DIM
-from documents.schemas import ProvisionBase
+from documents.models import ProvisionBase
 from scripts import ingest as ingest_module
 from scripts.helpers.extraction import (
     _extract_annex_title,
@@ -286,7 +286,12 @@ def test_extract_provisions_recital_bare_article_and_provision_key() -> None:
     """
     provs = extract_provisions(html, "original", "https://example.com")
     keys = [_provision_key(p) for p in provs]
-    assert keys == [("recital", "1"), ("article", "4a"), ("article", "1"), ("annex", "I")]
+    assert keys == [
+        ("recital", "1"),
+        ("article", "4a"),
+        ("article", "1"),
+        ("annex", "I"),
+    ]
 
     by_key = {_provision_key(p): p for p in provs}
     assert by_key[("recital", "1")]["title"] == "Recital 1"
@@ -333,7 +338,9 @@ def test_to_provision_maps_all_section_types() -> None:
     assert rct.eli_id == "rct_7" and rct.recital_number == 7
 
 
-def test_chunk_provision_strips_duplicate_headers_splits_long_and_handles_empty() -> None:
+def test_chunk_provision_strips_duplicate_headers_splits_long_and_handles_empty() -> (
+    None
+):
     # Multi-chunk article: header prepended to every chunk, no duplicate title on chunk 0
     long_body = "\n".join(
         f"{i}. Providers of AI systems shall maintain thorough technical documentation and compliance records."
@@ -566,18 +573,14 @@ class InMemoryDB:
                     prov_id = params["provision_id_1"]
                     min_idx = params["chunk_index_1"]
                     for k in [
-                        k
-                        for k in self._chunks
-                        if k[0] == prov_id and k[1] >= min_idx
+                        k for k in self._chunks if k[0] == prov_id and k[1] >= min_idx
                     ]:
                         del self._chunks[k]
                     return
 
                 if table_name == "chunks":
                     for raw_row in stmt._multi_values[0]:
-                        row = {
-                            getattr(k, "name", k): v for k, v in raw_row.items()
-                        }
+                        row = {getattr(k, "name", k): v for k, v in raw_row.items()}
                         key = (row["provision_id"], row["chunk_index"])
                         if key in self._chunks:
                             self._chunks[key].update(row)
@@ -762,7 +765,9 @@ def test_main_runs_all_sources_and_is_repeatable(
 
     monkeypatch.setattr(ingest_module, "setup_logging", lambda **_: None)
     monkeypatch.setattr(ingest_module, "create_db_engine", lambda: FakeEngine())
-    monkeypatch.setattr(ingest_module, "create_sessionmaker", lambda _: db.sessionmaker())
+    monkeypatch.setattr(
+        ingest_module, "create_sessionmaker", lambda _: db.sessionmaker()
+    )
     monkeypatch.setattr(ingest_module, "create_openai_client", lambda: fake_openai)
     monkeypatch.setattr(
         ingest_module.httpx,
