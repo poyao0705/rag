@@ -3,11 +3,16 @@ from typing import Annotated
 
 import httpx
 from fastapi import Depends, Request
+from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def get_http_client(request: Request) -> httpx.AsyncClient:
     return request.state.http_client
+
+
+def get_openai_client(request: Request) -> AsyncOpenAI:
+    return request.state.openai_client
 
 
 async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
@@ -16,4 +21,5 @@ async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
 
 
 HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
+OpenAIClientDep = Annotated[AsyncOpenAI, Depends(get_openai_client)]
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]

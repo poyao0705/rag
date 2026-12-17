@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     env_id: str = "local"
+    embedding_model: str = "text-embedding-3-small"
+    openai_api_key: SecretStr
 
     @property
     def postgres_url(self) -> URL:
