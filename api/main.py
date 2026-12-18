@@ -1,5 +1,7 @@
+import os
 import time
 
+import logfire
 import structlog
 from asgi_correlation_id import CorrelationIdMiddleware, correlation_id
 from fastapi import FastAPI
@@ -14,6 +16,14 @@ from routers import api
 env_id = settings.env_id
 
 logger = structlog.get_logger()
+
+os.environ.setdefault(
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    settings.otel_exporter_otlp_endpoint,
+)
+logfire.configure(send_to_logfire=False)
+logfire.instrument_pydantic_ai()
+logfire.instrument_httpx(capture_all=True)
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(api.router)

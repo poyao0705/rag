@@ -17,13 +17,5 @@ services:
       timeout: 5s
       retries: 5
 
-  otel-tui:
-    image: ymtdzzz/otel-tui:latest
-    container_name: otel-tui
-    ports:
-      - "127.0.0.1:4318:4318"
-    stdin_open: true
-    tty: true
-
 volumes:
   paradedb_data:
