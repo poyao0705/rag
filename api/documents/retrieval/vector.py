@@ -27,9 +27,7 @@ class VectorRetriever:
         ef_search: int = DEFAULT_HNSW_EF_SEARCH,
     ) -> None:
         if not 1 <= ef_search <= MAX_HNSW_EF_SEARCH:
-            raise ValueError(
-                f"ef_search must be between 1 and {MAX_HNSW_EF_SEARCH}"
-            )
+            raise ValueError(f"ef_search must be between 1 and {MAX_HNSW_EF_SEARCH}")
         self.session = session
         self.embedder = embedder
         self.ef_search = ef_search
@@ -38,11 +36,11 @@ class VectorRetriever:
         query_embedding = list(await self.embedder.embed_query(request.query))
         filter_conditions = build_filter_conditions(request.filters)
 
+        # Setting expansion factor so that the retrieved docs are not capped at default number: 40
         ef_search = min(max(self.ef_search, request.top_k), MAX_HNSW_EF_SEARCH)
+        # Setting iterative scan to strict_order so that it scans deeper and retrieves more docs when retrieved docs don't meet the request top_k
         iterative_scan = (
-            "strict_order"
-            if filter_conditions or request.top_k > ef_search
-            else "off"
+            "strict_order" if filter_conditions or request.top_k > ef_search else "off"
         )
         await self.session.execute(
             text(
