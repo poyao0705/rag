@@ -103,6 +103,11 @@ class HybridRetriever:
         bm25_weight: float = 1.0,
         vector_weight: float = 1.0,
     ) -> None:
+        if candidate_top_k is not None and candidate_top_k <= 0:
+            raise ValueError("candidate_top_k must be positive")
+        if rank_constant <= 0:
+            raise ValueError("rank_constant must be positive")
+
         self.session = session
         self.embedder = embedder
         self.candidate_top_k = candidate_top_k

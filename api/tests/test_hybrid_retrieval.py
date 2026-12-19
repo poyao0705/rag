@@ -108,3 +108,27 @@ def test_hybrid_retriever_logs_branch_ranks_and_scores() -> None:
             "vector_score": 0.91,
         },
     ]
+
+
+@pytest.mark.parametrize("candidate_top_k", [0, -1])
+def test_hybrid_retriever_rejects_non_positive_candidate_top_k(
+    candidate_top_k: int,
+) -> None:
+    with pytest.raises(ValueError, match="candidate_top_k must be positive"):
+        HybridRetriever(
+            cast(AsyncSession, object()),
+            FakeEmbedder(),
+            candidate_top_k=candidate_top_k,
+        )
+
+
+@pytest.mark.parametrize("rank_constant", [0, -5])
+def test_hybrid_retriever_rejects_non_positive_rank_constant(
+    rank_constant: int,
+) -> None:
+    with pytest.raises(ValueError, match="rank_constant must be positive"):
+        HybridRetriever(
+            cast(AsyncSession, object()),
+            FakeEmbedder(),
+            rank_constant=rank_constant,
+        )
