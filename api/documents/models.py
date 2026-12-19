@@ -75,25 +75,25 @@ class ChunkDraft(ChunkBase):
     embedding: list[float] | None = None
 
 
-_chunks_table: Table = Chunk.__table__  # type: ignore[assignment]
+chunks_table: Table = Chunk.__table__  # type: ignore[assignment]
 
 Index(
     "ix_chunks_search",
-    ParadeDBField(_chunks_table.c.id),
-    ParadeDBField(_chunks_table.c.content),
-    ParadeDBField(_chunks_table.c.title),
-    ParadeDBField(_chunks_table.c.document_version, tokenizer=tokenizer.literal()),
-    ParadeDBField(_chunks_table.c.section_type, tokenizer=tokenizer.literal()),
-    ParadeDBField(_chunks_table.c.article_number, tokenizer=tokenizer.literal()),
-    ParadeDBField(_chunks_table.c.annex_number, tokenizer=tokenizer.literal()),
-    ParadeDBField(_chunks_table.c.recital_number),
-    ParadeDBField(_chunks_table.c.chapter_number, tokenizer=tokenizer.literal()),
+    ParadeDBField(chunks_table.c.id),
+    ParadeDBField(chunks_table.c.content),
+    ParadeDBField(chunks_table.c.title),
+    ParadeDBField(chunks_table.c.document_version, tokenizer=tokenizer.literal()),
+    ParadeDBField(chunks_table.c.section_type, tokenizer=tokenizer.literal()),
+    ParadeDBField(chunks_table.c.article_number, tokenizer=tokenizer.literal()),
+    ParadeDBField(chunks_table.c.annex_number, tokenizer=tokenizer.literal()),
+    ParadeDBField(chunks_table.c.recital_number),
+    ParadeDBField(chunks_table.c.chapter_number, tokenizer=tokenizer.literal()),
     postgresql_using="paradedb",
 )
 
 Index(
     "ix_chunks_embedding_hnsw",
-    _chunks_table.c.embedding,
+    chunks_table.c.embedding,
     postgresql_using="hnsw",
     postgresql_ops={"embedding": "vector_cosine_ops"},
 )
