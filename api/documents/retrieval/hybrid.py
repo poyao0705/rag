@@ -60,14 +60,14 @@ class HybridRetriever:
         embedder: QueryEmbedder,
         *,
         candidate_top_k: int | None = None,
-        rrf_k: int = 60,
+        rank_constant: int = 60,
         bm25_weight: float = 1.0,
         vector_weight: float = 1.0,
     ) -> None:
         self.session = session
         self.embedder = embedder
         self.candidate_top_k = candidate_top_k
-        self.rrf_k = rrf_k
+        self.rank_constant = rank_constant
         self.bm25_weight = bm25_weight
         self.vector_weight = vector_weight
         self.bm25 = BM25Retriever(session)
@@ -87,6 +87,6 @@ class HybridRetriever:
         fused = reciprocal_rank_fusion(
             [bm25_results, vector_results],
             weights=[self.bm25_weight, self.vector_weight],
-            rank_constant=self.rrf_k,
+            rank_constant=self.rank_constant,
         )
         return fused[: request.top_k]
