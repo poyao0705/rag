@@ -1,5 +1,5 @@
 import paradedb
-from sqlalchemy import Float, select, type_coerce
+from sqlalchemy import Float, select, text, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -12,16 +12,46 @@ from documents.retrieval.contracts import (
     to_retrieved_chunk,
 )
 
+DEFAULT_HNSW_EF_SEARCH = 40
+MAX_HNSW_EF_SEARCH = 1000
+
 
 class VectorRetriever:
     name: str = "vector"
 
-    def __init__(self, session: AsyncSession, embedder: QueryEmbedder) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        embedder: QueryEmbedder,
+        *,
+        ef_search: int = DEFAULT_HNSW_EF_SEARCH,
+    ) -> None:
+        if not 1 <= ef_search <= MAX_HNSW_EF_SEARCH:
+            raise ValueError(
+                f"ef_search must be between 1 and {MAX_HNSW_EF_SEARCH}"
+            )
         self.session = session
         self.embedder = embedder
+        self.ef_search = ef_search
 
     async def retrieve(self, request: RetrievalRequest) -> list[RetrievedChunk]:
         query_embedding = list(await self.embedder.embed_query(request.query))
+        filter_conditions = build_filter_conditions(request.filters)
+
+        ef_search = min(max(self.ef_search, request.top_k), MAX_HNSW_EF_SEARCH)
+        iterative_scan = (
+            "strict_order"
+            if filter_conditions or request.top_k > ef_search
+            else "off"
+        )
+        await self.session.execute(
+            text(
+                "SELECT set_config('hnsw.ef_search', :ef_search, true), "
+                "set_config('hnsw.iterative_scan', :iterative_scan, true)"
+            ),
+            {"ef_search": str(ef_search), "iterative_scan": iterative_scan},
+        )
+
         distance_expr = paradedb.cosine_distance(
             chunks_table.c.embedding, query_embedding
         )
@@ -34,7 +64,7 @@ class VectorRetriever:
             )
             .where(
                 chunks_table.c.embedding.is_not(None),
-                *build_filter_conditions(request.filters),
+                *filter_conditions,
             )
             .order_by(distance_expr.asc(), chunks_table.c.id.asc())
             .limit(request.top_k)
