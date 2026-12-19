@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from documents.retrieval.bm25 import BM25Retriever
@@ -9,6 +10,44 @@ from documents.retrieval.contracts import (
     RetrievedChunk,
 )
 from documents.retrieval.vector import VectorRetriever
+
+logger = structlog.get_logger()
+
+
+def _index_branch_results(
+    results: Sequence[RetrievedChunk],
+) -> dict[int, tuple[int, float]]:
+    indexed: dict[int, tuple[int, float]] = {}
+    for rank, chunk in enumerate(results, start=1):
+        indexed.setdefault(chunk.chunk_id, (rank, chunk.score))
+    return indexed
+
+
+def _build_candidate_breakdown(
+    top_results: Sequence[RetrievedChunk],
+    bm25_results: Sequence[RetrievedChunk],
+    vector_results: Sequence[RetrievedChunk],
+) -> list[dict[str, int | float | None]]:
+    bm25_index = _index_branch_results(bm25_results)
+    vector_index = _index_branch_results(vector_results)
+
+    breakdown: list[dict[str, int | float | None]] = []
+    for rank, chunk in enumerate(top_results, start=1):
+        bm25_hit = bm25_index.get(chunk.chunk_id)
+        vector_hit = vector_index.get(chunk.chunk_id)
+        breakdown.append(
+            {
+                "rank": rank,
+                "chunk_id": chunk.chunk_id,
+                "provision_id": chunk.citation.provision_id,
+                "rrf_score": chunk.score,
+                "bm25_rank": bm25_hit[0] if bm25_hit else None,
+                "bm25_score": bm25_hit[1] if bm25_hit else None,
+                "vector_rank": vector_hit[0] if vector_hit else None,
+                "vector_score": vector_hit[1] if vector_hit else None,
+            }
+        )
+    return breakdown
 
 
 def reciprocal_rank_fusion(
@@ -89,4 +128,16 @@ class HybridRetriever:
             weights=[self.bm25_weight, self.vector_weight],
             rank_constant=self.rank_constant,
         )
-        return fused[: request.top_k]
+        top_results = fused[: request.top_k]
+
+        logger.debug(
+            "Hybrid retrieval completed",
+            branch_k=branch_k,
+            top_k=request.top_k,
+            bm25_count=len(bm25_results),
+            vector_count=len(vector_results),
+            candidates=_build_candidate_breakdown(
+                top_results, bm25_results, vector_results
+            ),
+        )
+        return top_results
