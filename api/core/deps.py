@@ -6,6 +6,8 @@ from fastapi import Depends, Request
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.embeddings import OpenAIQueryEmbedder
+
 
 def get_http_client(request: Request) -> httpx.AsyncClient:
     return request.state.http_client
@@ -23,3 +25,10 @@ async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
 HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
 OpenAIClientDep = Annotated[AsyncOpenAI, Depends(get_openai_client)]
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+
+
+def get_query_embedder(client: OpenAIClientDep) -> OpenAIQueryEmbedder:
+    return OpenAIQueryEmbedder(client)
+
+
+QueryEmbedderDep = Annotated[OpenAIQueryEmbedder, Depends(get_query_embedder)]

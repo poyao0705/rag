@@ -6,7 +6,14 @@ import pytest
 from openai import AsyncOpenAI
 
 from core.config import settings
-from core.embeddings import EMBEDDING_DIM, create_openai_client, embed_text, embed_texts
+from core.embeddings import (
+    EMBEDDING_DIM,
+    OpenAIQueryEmbedder,
+    create_openai_client,
+    embed_text,
+    embed_texts,
+)
+from documents.retrieval.contracts import QueryEmbedder
 
 
 class FakeEmbeddingsEndpoint:
@@ -92,6 +99,16 @@ def test_embed_texts_raises_on_count_mismatch() -> None:
 def test_embed_text_single_query_helper() -> None:
     endpoint = FakeEmbeddingsEndpoint()
     vec = asyncio.run(embed_text(_fake_client(endpoint), "prohibited AI practices"))
+
+    assert len(vec) == EMBEDDING_DIM
+    assert len(endpoint.calls) == 1
+    assert endpoint.calls[0]["input"] == ["prohibited AI practices"]
+
+
+def test_openai_query_embedder_implements_protocol() -> None:
+    endpoint = FakeEmbeddingsEndpoint()
+    embedder: QueryEmbedder = OpenAIQueryEmbedder(_fake_client(endpoint))
+    vec = asyncio.run(embedder.embed_query("prohibited AI practices"))
 
     assert len(vec) == EMBEDDING_DIM
     assert len(endpoint.calls) == 1

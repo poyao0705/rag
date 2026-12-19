@@ -54,3 +54,11 @@ async def embed_texts(
 
 async def embed_text(client: AsyncOpenAI, text: str) -> list[float]:
     return (await embed_texts(client, [text]))[0]
+
+
+class OpenAIQueryEmbedder:
+    def __init__(self, client: AsyncOpenAI) -> None:
+        self.client = client
+
+    async def embed_query(self, query: str) -> list[float]:
+        return await embed_text(self.client, query)

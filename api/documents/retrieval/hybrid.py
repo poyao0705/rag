@@ -1,0 +1,92 @@
+from collections.abc import Sequence
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from documents.retrieval.bm25 import BM25Retriever
+from documents.retrieval.contracts import (
+    QueryEmbedder,
+    RetrievalRequest,
+    RetrievedChunk,
+)
+from documents.retrieval.vector import VectorRetriever
+
+
+def reciprocal_rank_fusion(
+    candidate_lists: Sequence[Sequence[RetrievedChunk]],
+    weights: Sequence[float] | None = None,
+    rank_constant: int = 60,
+) -> list[RetrievedChunk]:
+    if rank_constant <= 0:
+        raise ValueError("rank_constant must be positive")
+
+    resolved_weights = (
+        [1.0] * len(candidate_lists) if weights is None else list(weights)
+    )
+    if len(resolved_weights) != len(candidate_lists):
+        raise ValueError("weights must have the same length as candidate_lists")
+
+    result_map: dict[int, tuple[RetrievedChunk, float]] = {}
+
+    for candidate_list, weight in zip(candidate_lists, resolved_weights, strict=True):
+        seen_ids: set[int] = set()
+        for rank, chunk in enumerate(candidate_list, start=1):
+            if chunk.chunk_id in seen_ids:
+                continue
+            seen_ids.add(chunk.chunk_id)
+
+            contribution = weight / (rank + rank_constant)
+            if chunk.chunk_id not in result_map:
+                result_map[chunk.chunk_id] = (chunk, contribution)
+            else:
+                existing_chunk, existing_score = result_map[chunk.chunk_id]
+                result_map[chunk.chunk_id] = (
+                    existing_chunk,
+                    existing_score + contribution,
+                )
+
+    ranked = sorted(
+        result_map.values(),
+        key=lambda item: (-item[1], item[0].chunk_id),
+    )
+    return [chunk.model_copy(update={"score": score}) for chunk, score in ranked]
+
+
+class HybridRetriever:
+    name: str = "hybrid"
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        embedder: QueryEmbedder,
+        *,
+        candidate_top_k: int | None = None,
+        rrf_k: int = 60,
+        bm25_weight: float = 1.0,
+        vector_weight: float = 1.0,
+    ) -> None:
+        self.session = session
+        self.embedder = embedder
+        self.candidate_top_k = candidate_top_k
+        self.rrf_k = rrf_k
+        self.bm25_weight = bm25_weight
+        self.vector_weight = vector_weight
+        self.bm25 = BM25Retriever(session)
+        self.vector = VectorRetriever(session, embedder)
+
+    async def retrieve(self, request: RetrievalRequest) -> list[RetrievedChunk]:
+        branch_k = (
+            max(self.candidate_top_k, request.top_k)
+            if self.candidate_top_k is not None
+            else max(request.top_k * 3, 30)
+        )
+        branch_request = request.model_copy(update={"top_k": branch_k})
+
+        bm25_results = await self.bm25.retrieve(branch_request)
+        vector_results = await self.vector.retrieve(branch_request)
+
+        fused = reciprocal_rank_fusion(
+            [bm25_results, vector_results],
+            weights=[self.bm25_weight, self.vector_weight],
+            rank_constant=self.rrf_k,
+        )
+        return fused[: request.top_k]
