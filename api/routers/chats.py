@@ -1,14 +1,18 @@
 from fastapi import APIRouter, Request
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter
 
-from agents.agent import agent
+from agents.agent import DEFAULT_USAGE_LIMITS, agent
+from core.deps import McpToolsetDep
 
 router = APIRouter(prefix="/chats")
 
 
 @router.post("", tags=["chats"])
-async def main(request: Request):
+async def main(request: Request, mcp_toolset: McpToolsetDep):
     return await VercelAIAdapter.dispatch_request(
-        request=request, agent=agent, sdk_version=7
+        request=request,
+        agent=agent,
+        toolsets=[mcp_toolset],
+        usage_limits=DEFAULT_USAGE_LIMITS,
+        sdk_version=7,
     )
-    # return {"message": "Hello, World!"}

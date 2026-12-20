@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     env_id: str = "local"
     embedding_model: str = "text-embedding-3-small"
     openai_api_key: SecretStr
+    mcp_server_url: str = "http://localhost:8001/mcp"
     otel_exporter_otlp_endpoint: str = "http://localhost:4318"  # otel-tui
 
     @property
