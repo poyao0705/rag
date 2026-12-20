@@ -1,0 +1,382 @@
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
+
+import mcp_server.server as server_module
+from documents.models import Act, Provision
+from documents.retrieval.contracts import (
+    RetrievalFilters,
+    RetrievalRequest,
+    build_filter_conditions,
+)
+from mcp_server.server import (
+    CorpusCatalog,
+    _build_eli_id,
+    build_get_provision_tool,
+    build_search_tool,
+)
+
+
+def test_build_filter_conditions_includes_original_recitals_when_enabled() -> None:
+    conditions = build_filter_conditions(
+        RetrievalFilters(
+            document_version="consolidated",
+            include_original_recitals=True,
+        )
+    )
+    assert len(conditions) == 1
+    sql = str(conditions[0].compile(compile_kwargs={"literal_binds": True}))
+    assert "chunks.document_version = 'consolidated'" in sql
+    assert "chunks.document_version = 'original'" in sql
+    assert "chunks.section_type = 'recital'" in sql
+
+    strict_conditions = build_filter_conditions(
+        RetrievalFilters(
+            document_version="consolidated",
+            include_original_recitals=False,
+        )
+    )
+    strict_sql = str(
+        strict_conditions[0].compile(compile_kwargs={"literal_binds": True})
+    )
+    assert strict_sql == "chunks.document_version = 'consolidated'"
+
+
+def test_build_search_tool_injects_enums_and_chapter_toc() -> None:
+    catalog = CorpusCatalog(
+        versions=("consolidated", "original"),
+        chapters=(
+            ("I", "GENERAL PROVISIONS"),
+            ("III", "HIGH-RISK AI SYSTEMS"),
+        ),
+    )
+
+    tool = build_search_tool(catalog)
+    props = tool.parameters["properties"]
+
+    assert props["document_version"]["anyOf"][0]["enum"] == [
+        "consolidated",
+        "original",
+    ]
+    assert props["document_version"]["default"] is None
+    assert props["chapter_number"]["anyOf"][0]["enum"] == ["I", "III"]
+    assert props["section_type"]["anyOf"][0]["enum"] == [
+        "article",
+        "annex",
+        "recital",
+    ]
+    assert "top_k" not in props
+    assert tool.description is not None
+    assert "- I: GENERAL PROVISIONS" in tool.description
+    assert "- III: HIGH-RISK AI SYSTEMS" in tool.description
+
+
+def test_build_search_tool_handles_empty_catalog_without_empty_enums() -> None:
+    tool = build_search_tool(CorpusCatalog(versions=(), chapters=()))
+    props = tool.parameters["properties"]
+
+    assert "enum" not in props["document_version"]["anyOf"][0]
+    assert "enum" not in props["chapter_number"]["anyOf"][0]
+
+
+def test_corpus_catalog_default_version_falls_back_when_consolidated_absent() -> None:
+    catalog = CorpusCatalog(versions=("2025-01-01", "2024-06-13"), chapters=())
+    assert catalog.default_version == "2025-01-01"
+
+
+def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
+    catalog = CorpusCatalog(
+        versions=("consolidated", "original"),
+        chapters=(("I", "GENERAL PROVISIONS"), ("III", "HIGH-RISK AI SYSTEMS")),
+    )
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP):
+        server.add_tool(build_search_tool(catalog))
+        yield {
+            "sessionmaker": None,
+            "openai_client": None,
+            "catalog": catalog,
+        }
+
+    test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            tools = await client.list_tools()
+            assert [tool.name for tool in tools] == ["search_ai_act"]
+            schema = tools[0].input_schema
+            assert schema["properties"]["document_version"]["anyOf"][0]["enum"] == [
+                "consolidated",
+                "original",
+            ]
+            assert schema["properties"]["chapter_number"]["anyOf"][0]["enum"] == [
+                "I",
+                "III",
+            ]
+
+            with pytest.raises(ToolError, match="Unknown document_version"):
+                await client.call_tool(
+                    "search_ai_act",
+                    {"query": "high risk", "document_version": "nonexistent"},
+                )
+
+            with pytest.raises(ToolError, match="Unknown chapter_number"):
+                await client.call_tool(
+                    "search_ai_act",
+                    {"query": "high risk", "chapter_number": "99"},
+                )
+
+    asyncio.run(_run())
+
+
+def test_mcp_search_routes_default_version_to_effective_corpus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = CorpusCatalog(versions=("consolidated", "original"), chapters=())
+    captured_requests: list[RetrievalRequest] = []
+
+    class _FakeHybridRetriever:
+        def __init__(self, session: Any, embedder: Any) -> None:
+            pass
+
+        async def retrieve(self, request: RetrievalRequest) -> list[Any]:
+            captured_requests.append(request)
+            return []
+
+    monkeypatch.setattr(server_module, "HybridRetriever", _FakeHybridRetriever)
+    sessionmaker = _fake_sessionmaker([])
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP):
+        server.add_tool(build_search_tool(catalog))
+        yield {
+            "sessionmaker": sessionmaker,
+            "openai_client": object(),
+            "catalog": catalog,
+        }
+
+    test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            await client.call_tool("search_ai_act", {"query": "deepfake"})
+            await client.call_tool(
+                "search_ai_act",
+                {"query": "deepfake", "document_version": "consolidated"},
+            )
+            await client.call_tool(
+                "search_ai_act",
+                {"query": "deepfake", "document_version": "original"},
+            )
+
+    asyncio.run(_run())
+
+    assert [req.filters for req in captured_requests] == [
+        RetrievalFilters(
+            document_version="consolidated",
+            include_original_recitals=True,
+        ),
+        RetrievalFilters(
+            document_version="consolidated",
+            include_original_recitals=False,
+        ),
+        RetrievalFilters(
+            document_version="original",
+            include_original_recitals=False,
+        ),
+    ]
+
+
+def test_build_get_provision_tool_injects_version_enum() -> None:
+    catalog = CorpusCatalog(versions=("consolidated", "original"), chapters=())
+    tool = build_get_provision_tool(catalog)
+    props = tool.parameters["properties"]
+
+    assert props["document_version"]["anyOf"][0]["enum"] == [
+        "consolidated",
+        "original",
+    ]
+    assert props["document_version"]["default"] is None
+    assert props["section_type"]["enum"] == ["article", "annex", "recital"]
+    assert tool.description is not None
+    assert "consolidated, original" in tool.description
+
+
+@pytest.mark.parametrize(
+    ("section_type", "raw_number", "expected"),
+    [
+        ("article", "50", "art_50"),
+        ("article", "Article 75A", "art_75a"),
+        ("article", "art_4a", "art_4a"),
+        ("annex", "iii", "anx_III"),
+        ("annex", "Annex XIV", "anx_XIV"),
+        ("recital", "07", "rct_7"),
+        ("recital", "Recital 12", "rct_12"),
+    ],
+)
+def test_build_eli_id_normalizes_inputs(
+    section_type: Any,
+    raw_number: str,
+    expected: str,
+) -> None:
+    assert _build_eli_id(section_type, raw_number) == expected
+
+
+@pytest.mark.parametrize(
+    ("section_type", "raw_number"),
+    [
+        ("article", "  "),
+        ("annex", "annex "),
+        ("recital", "0"),
+        ("recital", "-3"),
+        ("recital", "seven"),
+    ],
+)
+def test_build_eli_id_rejects_invalid_numbers(
+    section_type: Any,
+    raw_number: str,
+) -> None:
+    with pytest.raises(ToolError):
+        _build_eli_id(section_type, raw_number)
+
+
+class _FakeResult:
+    def __init__(
+        self,
+        *,
+        first_row: Any = None,
+        scalar_rows: list[Any] | None = None,
+    ) -> None:
+        self._first_row = first_row
+        self._scalar_rows = scalar_rows or []
+
+    def first(self) -> Any:
+        return self._first_row
+
+    def scalars(self) -> "_FakeResult":
+        return self
+
+    def all(self) -> list[Any]:
+        return self._scalar_rows
+
+
+def _fake_sessionmaker(results: list[_FakeResult]) -> Any:
+    queue = list(results)
+
+    class _Session:
+        async def __aenter__(self) -> "_Session":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def execute(self, stmt: Any) -> _FakeResult:
+            return queue.pop(0)
+
+    return lambda: _Session()
+
+
+def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
+    catalog = CorpusCatalog(versions=("consolidated", "original"), chapters=())
+    act = Act(
+        id=1,
+        version="consolidated",
+        content_hash="abc",
+        src_url="https://eur-lex.europa.eu/ai-act",
+        celex_id="02024R1689",
+    )
+    provision = Provision(
+        id=42,
+        act_id=1,
+        eli_id="art_50",
+        section_type="article",
+        article_number="50",
+        chapter_number="IV",
+        chapter_title="TRANSPARENCY OBLIGATIONS",
+        title="Transparency obligations for providers and deployers of certain AI systems",
+        content="Full unchunked text of Article 50.",
+    )
+
+    original_act = Act(
+        id=2,
+        version="original",
+        content_hash="def",
+        src_url="https://eur-lex.europa.eu/ai-act-orig",
+        celex_id="32024R1689",
+    )
+    recital = Provision(
+        id=99,
+        act_id=2,
+        eli_id="rct_7",
+        section_type="recital",
+        recital_number=7,
+        title="Recital 7",
+        content="Full text of Recital 7.",
+    )
+
+    sessionmaker = _fake_sessionmaker(
+        [
+            _FakeResult(first_row=(provision, act)),
+            _FakeResult(first_row=(recital, original_act)),
+            _FakeResult(first_row=None),
+            _FakeResult(scalar_rows=["original"]),
+            _FakeResult(first_row=None),
+            _FakeResult(scalar_rows=[]),
+        ]
+    )
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP):
+        server.add_tool(build_get_provision_tool(catalog))
+        yield {
+            "sessionmaker": sessionmaker,
+            "openai_client": None,
+            "catalog": catalog,
+        }
+
+    test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            result = await client.call_tool(
+                "get_provision",
+                {"section_type": "article", "number": "Article 50"},
+            )
+            data = result.structured_content
+            assert data is not None
+            assert data["eli_id"] == "art_50"
+            assert data["content"] == "Full unchunked text of Article 50."
+            assert data["citation"]["provision_id"] == 42
+            assert data["citation"]["document_version"] == "consolidated"
+
+            recital_result = await client.call_tool(
+                "get_provision",
+                {"section_type": "recital", "number": "7"},
+            )
+            recital_data = recital_result.structured_content
+            assert recital_data is not None
+            assert recital_data["eli_id"] == "rct_7"
+            assert recital_data["citation"]["document_version"] == "original"
+
+            with pytest.raises(ToolError, match="exists in: \\['original'\\]"):
+                await client.call_tool(
+                    "get_provision",
+                    {
+                        "section_type": "recital",
+                        "number": "7",
+                        "document_version": "consolidated",
+                    },
+                )
+
+            with pytest.raises(ToolError, match="not found"):
+                await client.call_tool(
+                    "get_provision",
+                    {"section_type": "article", "number": "999"},
+                )
+
+    asyncio.run(_run())

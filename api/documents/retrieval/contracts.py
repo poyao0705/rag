@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Annotated, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import ColumnElement
+from sqlalchemy import ColumnElement, and_, or_
 
 from documents.models import chunks_table
 from documents.schemas import Citation
@@ -14,6 +14,7 @@ class RetrievalFilters(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     document_version: NonEmptyStr | None = None
+    include_original_recitals: bool = False
     section_type: NonEmptyStr | None = None
     article_number: NonEmptyStr | None = None
     annex_number: NonEmptyStr | None = None
@@ -88,7 +89,20 @@ def to_retrieved_chunk(
 def build_filter_conditions(filters: RetrievalFilters) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if filters.document_version is not None:
-        conditions.append(chunks_table.c.document_version == filters.document_version)
+        if filters.include_original_recitals and filters.document_version != "original":
+            conditions.append(
+                or_(
+                    chunks_table.c.document_version == filters.document_version,
+                    and_(
+                        chunks_table.c.document_version == "original",
+                        chunks_table.c.section_type == "recital",
+                    ),
+                )
+            )
+        else:
+            conditions.append(
+                chunks_table.c.document_version == filters.document_version
+            )
     if filters.section_type is not None:
         conditions.append(chunks_table.c.section_type == filters.section_type)
     if filters.article_number is not None:
