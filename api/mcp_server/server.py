@@ -31,7 +31,8 @@ SectionType = Literal["article", "annex", "recital"]
 BASE_SEARCH_DESCRIPTION = (
     "Search the EU AI Act using hybrid BM25 + vector retrieval. "
     "Leave section_type and chapter_number unset for general questions; "
-    "only set them when the user explicitly narrows scope."
+    "only set them when the user explicitly narrows scope. "
+    "Note: chapter_number applies to articles only (annexes and recitals have no chapter)."
 )
 
 BASE_GET_PROVISION_DESCRIPTION = (
