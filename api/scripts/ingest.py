@@ -27,6 +27,7 @@ from documents.models import (
     Provision,
     ProvisionBase,
 )
+from documents.schemas import build_eli_id
 from scripts.helpers.extraction import extract_provisions
 
 logger = structlog.get_logger()
@@ -59,11 +60,11 @@ TEXT_SPLITTER = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
 def _to_provision(raw: dict) -> ProvisionBase:
     section_type = raw["section_type"]
     if section_type == "article":
-        eli_id = f"art_{raw['article_number']}"
+        eli_id = build_eli_id("article", raw["article_number"])
     elif section_type == "annex":
-        eli_id = f"anx_{raw['annex_number']}"
+        eli_id = build_eli_id("annex", raw["annex_number"])
     else:
-        eli_id = f"rct_{raw['recital_number']}"
+        eli_id = build_eli_id("recital", raw["recital_number"])
 
     return ProvisionBase(
         eli_id=eli_id,

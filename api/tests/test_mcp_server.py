@@ -13,9 +13,9 @@ from documents.retrieval.contracts import (
     RetrievalRequest,
     build_filter_conditions,
 )
+from documents.schemas import Citation, build_eli_id
 from mcp_server.server import (
     CorpusCatalog,
-    _build_eli_id,
     build_get_provision_tool,
     build_search_tool,
 )
@@ -216,15 +216,16 @@ def test_build_get_provision_tool_injects_version_enum() -> None:
         ("annex", "iii", "anx_III"),
         ("annex", "Annex XIV", "anx_XIV"),
         ("recital", "07", "rct_7"),
+        ("recital", 7, "rct_7"),
         ("recital", "Recital 12", "rct_12"),
     ],
 )
 def test_build_eli_id_normalizes_inputs(
     section_type: Any,
-    raw_number: str,
+    raw_number: str | int,
     expected: str,
 ) -> None:
-    assert _build_eli_id(section_type, raw_number) == expected
+    assert build_eli_id(section_type, raw_number) == expected
 
 
 @pytest.mark.parametrize(
@@ -241,8 +242,38 @@ def test_build_eli_id_rejects_invalid_numbers(
     section_type: Any,
     raw_number: str,
 ) -> None:
-    with pytest.raises(ToolError):
-        _build_eli_id(section_type, raw_number)
+    with pytest.raises(ValueError):
+        build_eli_id(section_type, raw_number)
+
+
+def test_citation_eli_id_property() -> None:
+    art = Citation(
+        provision_id=1,
+        document_version="consolidated",
+        section_type="article",
+        article_number="75a",
+        title="Supervisory powers",
+        src_url="https://example.com",
+    )
+    anx = Citation(
+        provision_id=2,
+        document_version="consolidated",
+        section_type="annex",
+        annex_number="III",
+        title="Annex III",
+        src_url="https://example.com",
+    )
+    rct = Citation(
+        provision_id=3,
+        document_version="original",
+        section_type="recital",
+        recital_number=7,
+        title="Recital 7",
+        src_url="https://example.com",
+    )
+    assert art.eli_id == "art_75a"
+    assert anx.eli_id == "anx_III"
+    assert rct.eli_id == "rct_7"
 
 
 class _FakeResult:
@@ -377,6 +408,12 @@ def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
                 await client.call_tool(
                     "get_provision",
                     {"section_type": "article", "number": "999"},
+                )
+
+            with pytest.raises(ToolError, match="Invalid recital number"):
+                await client.call_tool(
+                    "get_provision",
+                    {"section_type": "recital", "number": "seven"},
                 )
 
     asyncio.run(_run())

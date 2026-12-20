@@ -1,8 +1,7 @@
 import copy
-import re
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -20,13 +19,11 @@ from documents.retrieval.contracts import (
     RetrievedChunk,
 )
 from documents.retrieval.hybrid import HybridRetriever
-from documents.schemas import Citation, ProvisionDocument
+from documents.schemas import Citation, ProvisionDocument, SectionType, build_eli_id
 
 DEFAULT_SEARCH_TOP_K = 10
 DEFAULT_DOCUMENT_VERSION = "consolidated"
 ORIGINAL_DOCUMENT_VERSION = "original"
-
-SectionType = Literal["article", "annex", "recital"]
 
 BASE_SEARCH_DESCRIPTION = (
     "Search the EU AI Act using hybrid BM25 + vector retrieval. "
@@ -126,38 +123,6 @@ def _validate_document_version(document_version: str, catalog: CorpusCatalog) ->
         )
 
 
-def _build_eli_id(section_type: SectionType, number: str) -> str:
-    cleaned = number.strip()
-    if section_type == "article":
-        cleaned = re.sub(
-            r"^(?:article(?:\s+|$)|art_)", "", cleaned, flags=re.IGNORECASE
-        )
-        if not cleaned:
-            raise ToolError("Article number must not be empty (e.g. '50' or '75a').")
-        return f"art_{cleaned.lower()}"
-    if section_type == "annex":
-        cleaned = re.sub(
-            r"^(?:annex(?:\s+|$)|anx_)", "", cleaned, flags=re.IGNORECASE
-        )
-        if not cleaned:
-            raise ToolError("Annex number must not be empty (e.g. 'III').")
-        return f"anx_{cleaned.upper()}"
-    cleaned = re.sub(
-        r"^(?:recital(?:\s+|$)|rct_)", "", cleaned, flags=re.IGNORECASE
-    )
-    try:
-        recital_num = int(cleaned)
-    except ValueError as exc:
-        raise ToolError(
-            f"Invalid recital number {number!r}; expected a positive integer (e.g. '7')."
-        ) from exc
-    if recital_num <= 0:
-        raise ToolError(
-            f"Invalid recital number {number!r}; expected a positive integer (e.g. '7')."
-        )
-    return f"rct_{recital_num}"
-
-
 async def search_ai_act(
     ctx: Context,
     query: str,
@@ -227,7 +192,10 @@ async def get_provision(
     else:
         target_version = catalog.default_version or DEFAULT_DOCUMENT_VERSION
 
-    eli_id = _build_eli_id(section_type, number)
+    try:
+        eli_id = build_eli_id(section_type, number)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
 
     sessionmaker = ctx.lifespan_context["sessionmaker"]
     async with sessionmaker() as session:
