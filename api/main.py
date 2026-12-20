@@ -21,7 +21,7 @@ os.environ.setdefault(
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     settings.otel_exporter_otlp_endpoint,
 )
-logfire.configure(send_to_logfire=False)
+logfire.configure(send_to_logfire=False, metrics=False)
 logfire.instrument_pydantic_ai()
 logfire.instrument_httpx(capture_all=True)
 
