@@ -1,5 +1,5 @@
 import paradedb
-from sqlalchemy import Float, select, text, type_coerce
+from sqlalchemy import Float, inspect, select, text, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -9,7 +9,7 @@ from documents.retrieval.contracts import (
     RetrievalRequest,
     RetrievedChunk,
     build_filter_conditions,
-    to_retrieved_chunk,
+    chunk_to_retrieved,
 )
 
 DEFAULT_HNSW_EF_SEARCH = 40
@@ -36,9 +36,7 @@ class VectorRetriever:
         query_embedding = list(await self.embedder.embed_query(request.query))
         filter_conditions = build_filter_conditions(request.filters)
 
-        # Setting expansion factor so that the retrieved docs are not capped at default number: 40
         ef_search = min(max(self.ef_search, request.top_k), MAX_HNSW_EF_SEARCH)
-        # Setting iterative scan to strict_order so that it scans deeper and retrieves more docs when retrieved docs don't meet the request top_k
         iterative_scan = (
             "strict_order" if filter_conditions or request.top_k > ef_search else "off"
         )
@@ -54,11 +52,12 @@ class VectorRetriever:
             chunks_table.c.embedding, query_embedding
         )
 
+        chunk_attrs = inspect(Chunk).column_attrs
         stmt = (
             select(Chunk, type_coerce(distance_expr, Float).label("distance"))
             .options(
-                defer(Chunk.embedding, raiseload=True),  # type: ignore[arg-type]
-                defer(Chunk.chunk_index, raiseload=True),  # type: ignore[arg-type]
+                defer(chunk_attrs["embedding"].class_attribute, raiseload=True),
+                defer(chunk_attrs["chunk_index"].class_attribute, raiseload=True),
             )
             .where(
                 chunks_table.c.embedding.is_not(None),
@@ -75,20 +74,9 @@ class VectorRetriever:
         for chunk, distance in rows:
             if chunk.id is None:
                 continue
-            retrieved.append(
-                to_retrieved_chunk(
-                    chunk_id=chunk.id,
-                    score=1.0 - float(distance),
-                    content=chunk.content,
-                    src_url=chunk.src_url,
-                    title=chunk.title,
-                    provision_id=chunk.provision_id,
-                    document_version=chunk.document_version,
-                    section_type=chunk.section_type,
-                    article_number=chunk.article_number,
-                    annex_number=chunk.annex_number,
-                    recital_number=chunk.recital_number,
-                    chapter_number=chunk.chapter_number,
+            if not isinstance(distance, (int, float)):
+                raise TypeError(
+                    f"Expected numeric cosine distance, got {type(distance).__name__}"
                 )
-            )
+            retrieved.append(chunk_to_retrieved(chunk, score=1.0 - distance))
         return retrieved

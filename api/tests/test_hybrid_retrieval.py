@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from documents.retrieval.contracts import (
     RetrievalRequest,
     RetrievedChunk,
-    to_retrieved_chunk,
 )
 from documents.retrieval.hybrid import HybridRetriever
+from documents.schemas import Citation
 
 
 class FakeEmbedder:
@@ -29,16 +29,18 @@ class StaticBranchRetriever:
 
 
 def _make_chunk(chunk_id: int, score: float, provision_id: int) -> RetrievedChunk:
-    return to_retrieved_chunk(
+    return RetrievedChunk(
         chunk_id=chunk_id,
         score=score,
         content=f"content {chunk_id}",
-        src_url="https://example.com",
-        title=f"Article {provision_id}",
-        provision_id=provision_id,
-        document_version="original",
-        section_type="article",
-        article_number=str(provision_id),
+        citation=Citation(
+            src_url="https://example.com",
+            title=f"Article {provision_id}",
+            provision_id=provision_id,
+            document_version="original",
+            section_type="article",
+            article_number=str(provision_id),
+        ),
     )
 
 

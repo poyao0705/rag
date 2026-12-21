@@ -1,5 +1,5 @@
 import paradedb
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -8,7 +8,7 @@ from documents.retrieval.contracts import (
     RetrievalRequest,
     RetrievedChunk,
     build_filter_conditions,
-    to_retrieved_chunk,
+    chunk_to_retrieved,
 )
 
 
@@ -21,11 +21,12 @@ class BM25Retriever:
     async def retrieve(self, request: RetrievalRequest) -> list[RetrievedChunk]:
         score_expr = func.pdb.score(chunks_table.c.id)
 
+        chunk_attrs = inspect(Chunk).column_attrs
         stmt = (
             select(Chunk, score_expr.label("score"))
             .options(
-                defer(Chunk.embedding, raiseload=True),  # type: ignore[arg-type]
-                defer(Chunk.chunk_index, raiseload=True),  # type: ignore[arg-type]
+                defer(chunk_attrs["embedding"].class_attribute, raiseload=True),
+                defer(chunk_attrs["chunk_index"].class_attribute, raiseload=True),
             )
             .where(
                 or_(
@@ -45,20 +46,7 @@ class BM25Retriever:
         for chunk, score in rows:
             if chunk.id is None:
                 continue
-            retrieved.append(
-                to_retrieved_chunk(
-                    chunk_id=chunk.id,
-                    score=float(score),
-                    content=chunk.content,
-                    src_url=chunk.src_url,
-                    title=chunk.title,
-                    provision_id=chunk.provision_id,
-                    document_version=chunk.document_version,
-                    section_type=chunk.section_type,
-                    article_number=chunk.article_number,
-                    annex_number=chunk.annex_number,
-                    recital_number=chunk.recital_number,
-                    chapter_number=chunk.chapter_number,
-                )
-            )
+            if not isinstance(score, (int, float)):
+                raise TypeError(f"Expected numeric BM25 score, got {type(score).__name__}")
+            retrieved.append(chunk_to_retrieved(chunk, score=score))
         return retrieved

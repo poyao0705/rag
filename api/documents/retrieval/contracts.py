@@ -4,7 +4,7 @@ from typing import Annotated, Protocol
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import ColumnElement, and_, or_
 
-from documents.models import chunks_table
+from documents.models import Chunk, chunks_table
 from documents.schemas import Citation
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -16,9 +16,6 @@ class RetrievalFilters(BaseModel):
     document_version: NonEmptyStr | None = None
     include_original_recitals: bool = False
     section_type: NonEmptyStr | None = None
-    article_number: NonEmptyStr | None = None
-    annex_number: NonEmptyStr | None = None
-    recital_number: int | None = Field(default=None, gt=0)
     chapter_number: NonEmptyStr | None = None
 
 
@@ -51,37 +48,24 @@ class QueryEmbedder(Protocol):
     async def embed_query(self, query: str) -> Sequence[float]: ...
 
 
-def to_retrieved_chunk(
-    *,
-    chunk_id: int,
-    score: float,
-    content: str,
-    # citation's fields:
-    src_url: str,
-    title: str,
-    provision_id: int,
-    document_version: str,
-    section_type: str,
-    article_number: str | None = None,
-    annex_number: str | None = None,
-    recital_number: int | None = None,
-    chapter_number: str | None = None,
-) -> RetrievedChunk:
+def chunk_to_retrieved(chunk: Chunk, *, score: float) -> RetrievedChunk:
+    if chunk.id is None:
+        raise ValueError("Chunk id must not be None")
     citation = Citation(
-        src_url=src_url,
-        title=title,
-        provision_id=provision_id,
-        document_version=document_version,
-        section_type=section_type,
-        article_number=article_number,
-        annex_number=annex_number,
-        recital_number=recital_number,
-        chapter_number=chapter_number,
+        src_url=chunk.src_url,
+        title=chunk.title,
+        provision_id=chunk.provision_id,
+        document_version=chunk.document_version,
+        section_type=chunk.section_type,
+        article_number=chunk.article_number,
+        annex_number=chunk.annex_number,
+        recital_number=chunk.recital_number,
+        chapter_number=chunk.chapter_number,
     )
     return RetrievedChunk(
-        chunk_id=chunk_id,
+        chunk_id=chunk.id,
         score=score,
-        content=content,
+        content=chunk.content,
         citation=citation,
     )
 
@@ -105,12 +89,6 @@ def build_filter_conditions(filters: RetrievalFilters) -> list[ColumnElement[boo
             )
     if filters.section_type is not None:
         conditions.append(chunks_table.c.section_type == filters.section_type)
-    if filters.article_number is not None:
-        conditions.append(chunks_table.c.article_number == filters.article_number)
-    if filters.annex_number is not None:
-        conditions.append(chunks_table.c.annex_number == filters.annex_number)
-    if filters.recital_number is not None:
-        conditions.append(chunks_table.c.recital_number == filters.recital_number)
     if filters.chapter_number is not None:
         conditions.append(chunks_table.c.chapter_number == filters.chapter_number)
     return conditions
