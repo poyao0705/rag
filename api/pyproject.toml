@@ -13,10 +13,7 @@ dependencies = [
   "psycopg[binary]>=3.3.9",
   "pydantic>=2.14.4",
   "pydantic-ai>=2.78.0",
-  "pydantic-ai-harness[coder]>=0.78.0",
-  "pydantic-ai-slim[logfire]>=2.81.0",
   "pydantic-settings>=2.16.3",
-  "pytest>=9.2.0",
   "sqlalchemy-paradedb>=0.17.0",
   "sqlalchemy[asyncio]>=2.1.9",
   "sqlmodel>=0.0.50",
@@ -52,64 +49,64 @@ script_location = "%(here)s/alembic"
 # additional paths to be prepended to sys.path. defaults to the current working directory.
 prepend_sys_path = ["."]
 
-# timezone to use when rendering the date within the migration file
-# as well as the filename.
-# If specified, requires the tzdata library which can be installed by adding
-# `alembic[tz]` to the pip requirements.
-# string value is passed to ZoneInfo()
-# leave blank for localtime
-# timezone =
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "tach>=0.35.3",
+]
 
-# max length of characters to apply to the "slug" field
-# truncate_slug_length = 40
+[tool.ruff]
+target-version = "py315"
+exclude = ["alembic/versions"]
 
-# set to 'true' to run the environment during
-# the 'revision' command, regardless of autogenerate
-# revision_environment = false
+[tool.ruff.lint]
+select = [
+  "E", "F", "I", "UP", "B",
+  "ASYNC",
+  "BLE001",
+  "TRY",
+  "S110", "S112",
+  "PGH003", "PGH004",
+  "ERA001",
+  "RUF006", "RUF100",
+  "TID251",
+  "FAST",
+  "T20",
+  "DTZ",
+  "PLW0603",
+]
+ignore = ["E501", "TRY003"]
 
-# set to 'true' to allow .pyc and .pyo files without
-# a source .py file to be detected as revisions in the
-# versions/ directory
-# sourceless = false
+[tool.ruff.lint.per-file-ignores]
+"alembic/env.py" = ["F401"]
+"scripts/**" = ["T20"]
+"tests/**" = ["TID251", "T20"]
 
-# version location specification; This defaults
-# to <script_location>/versions.  When using multiple version
-# directories, initial revisions must be specified with --version-path.
-# version_locations = [
-#    "%(here)s/alembic/versions",
-#    "%(here)s/foo/bar"
-# ]
+[tool.ruff.lint.flake8-bandit]
+check-typed-exception = true
 
-# set to 'true' to search source files recursively
-# in each "version_locations" directory
-# new in Alembic version 1.10
-# recursive_version_locations = false
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Any".msg = "typing.Any disables type checking. Model the data shape with a dataclass, TypedDict, Protocol, or union."
+"typing.cast".msg = "typing.cast hides type mismatches. Narrow with isinstance() or a TypeGuard."
+"importlib.import_module".msg = "Dynamic imports are banned."
 
-# the output encoding used when revision files
-# are written from script.py.mako
-# output_encoding = "utf-8"
+[tool.mypy]
+python_version = "3.15"
+strict = true
+explicit_package_bases = true
+warn_unused_ignores = true
+enable_error_code = ["ignore-without-code"]
+plugins = ["pydantic.mypy"]
+exclude = ["^alembic/versions/"]
 
-# This section defines scripts or Python functions that are run
-# on newly generated revision scripts.  See the documentation for further
-# detail and examples
-# [[tool.alembic.post_write_hooks]]
-# format using "black" - use the console_scripts runner,
-# against the "black" entrypoint
-# name = "black"
-# type = "console_scripts"
-# entrypoint = "black"
-# options = "-l 79 REVISION_SCRIPT_FILENAME"
-#
-# [[tool.alembic.post_write_hooks]]
-# lint with attempts to fix using "ruff" - use the module runner, against the "ruff" module
-# name = "ruff"
-# type = "module"
-# module = "ruff"
-# options = "check --fix REVISION_SCRIPT_FILENAME"
-#
-# [[tool.alembic.post_write_hooks]]
-# Alternatively, use the exec runner to execute a binary found on your PATH
-# name = "ruff"
-# type = "exec"
-# executable = "ruff"
-# options = "check --fix REVISION_SCRIPT_FILENAME"
+[[tool.mypy.overrides]]
+module = ["paradedb", "paradedb.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["asgi_correlation_id.*", "langchain_text_splitters.*"]
+ignore_missing_imports = true
