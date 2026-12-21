@@ -19,7 +19,7 @@ def _base_settings_kwargs(**overrides: Any) -> dict[str, Any]:
 
 
 def test_settings_normalizes_log_level_case() -> None:
-    parsed = Settings(_env_file=None, **_base_settings_kwargs(log_level=" debug "))
+    parsed = Settings.model_validate(_base_settings_kwargs(log_level=" debug "))
     assert parsed.log_level == "DEBUG"
 
 
@@ -43,7 +43,7 @@ def test_settings_normalizes_log_level_case() -> None:
 )
 def test_settings_rejects_invalid_values(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, **_base_settings_kwargs(**overrides))
+        Settings.model_validate(_base_settings_kwargs(**overrides))
 
 
 def test_setup_logging_applies_configured_log_level() -> None:
