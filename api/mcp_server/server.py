@@ -1,8 +1,9 @@
+import argparse
 import asyncio
 import copy
-from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass, field
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -15,12 +16,19 @@ from core.db import create_db_engine, create_sessionmaker
 from core.embeddings import OpenAIQueryEmbedder, create_openai_client
 from documents.models import Act, Provision
 from documents.retrieval.contracts import (
+    QueryEmbedder,
     RetrievalFilters,
     RetrievalRequest,
     RetrievedChunk,
 )
 from documents.retrieval.hybrid import HybridRetriever
-from documents.schemas import Citation, ProvisionDocument, SectionType, build_eli_id
+from documents.schemas import (
+    Citation,
+    ProvisionDocument,
+    SectionType,
+    build_eli_id,
+    parse_section_type,
+)
 
 DEFAULT_SEARCH_TOP_K = 10
 DEFAULT_DOCUMENT_VERSION = "consolidated"
@@ -55,6 +63,34 @@ class CorpusCatalog:
         if DEFAULT_DOCUMENT_VERSION in self.versions:
             return DEFAULT_DOCUMENT_VERSION
         return self.versions[0] if self.versions else None
+
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+@dataclass
+class ServerState:
+    catalog: CorpusCatalog
+    sessionmaker: SessionFactory | None = None
+    embedder: QueryEmbedder | None = None
+    catalog_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def require_sessionmaker(self) -> SessionFactory:
+        if self.sessionmaker is None:
+            raise ToolError("Database session factory is not configured.")
+        return self.sessionmaker
+
+    def require_embedder(self) -> QueryEmbedder:
+        if self.embedder is None:
+            raise ToolError("Query embedder is not configured.")
+        return self.embedder
+
+
+def _get_state(ctx: Context) -> ServerState:
+    state = ctx.lifespan_context.get("state")
+    if not isinstance(state, ServerState):
+        raise ToolError("MCP server state is not initialized.")
+    return state
 
 
 async def load_corpus_catalog(session: AsyncSession) -> CorpusCatalog:
@@ -124,35 +160,27 @@ def _validate_document_version(document_version: str, catalog: CorpusCatalog) ->
         )
 
 
-async def _ensure_catalog(ctx: Context) -> CorpusCatalog:
-    raw_catalog = ctx.lifespan_context.get("catalog")
-    if isinstance(raw_catalog, CorpusCatalog) and raw_catalog.versions:
-        return raw_catalog
+async def _ensure_catalog(ctx: Context) -> tuple[ServerState, CorpusCatalog]:
+    state = _get_state(ctx)
+    if state.catalog.versions:
+        return state, state.catalog
 
-    raw_lock = ctx.lifespan_context.get("catalog_lock")
-    lock = raw_lock if isinstance(raw_lock, asyncio.Lock) else asyncio.Lock()
-    async with lock:
-        current = ctx.lifespan_context.get("catalog")
-        if isinstance(current, CorpusCatalog) and current.versions:
-            return current
+    async with state.catalog_lock:
+        if state.catalog.versions:
+            return state, state.catalog
 
-        sessionmaker = ctx.lifespan_context.get("sessionmaker")
-        if sessionmaker is None:
-            return (
-                current
-                if isinstance(current, CorpusCatalog)
-                else CorpusCatalog(versions=(), chapters=())
-            )
+        if state.sessionmaker is None:
+            return state, state.catalog
 
-        async with sessionmaker() as session:
+        async with state.sessionmaker() as session:
             reloaded = await load_corpus_catalog(session)
 
         if reloaded.versions:
-            ctx.lifespan_context["catalog"] = reloaded
+            state.catalog = reloaded
             ctx.fastmcp.add_tool(build_search_tool(reloaded))
             ctx.fastmcp.add_tool(build_get_provision_tool(reloaded))
 
-        return reloaded
+        return state, reloaded
 
 
 async def search_ai_act(
@@ -163,7 +191,7 @@ async def search_ai_act(
     chapter_number: str | None = None,
 ) -> list[RetrievedChunk]:
     """Search the EU AI Act."""
-    catalog = await _ensure_catalog(ctx)
+    state, catalog = await _ensure_catalog(ctx)
     if document_version is not None:
         _validate_document_version(document_version, catalog)
         target_version: str | None = document_version
@@ -186,8 +214,8 @@ async def search_ai_act(
             f"Valid options: {list(catalog.chapter_numbers)}"
         )
 
-    sessionmaker = ctx.lifespan_context["sessionmaker"]
-    openai_client = ctx.lifespan_context["openai_client"]
+    sessionmaker = state.require_sessionmaker()
+    embedder = state.require_embedder()
 
     request = RetrievalRequest(
         query=query,
@@ -201,7 +229,7 @@ async def search_ai_act(
     )
 
     async with sessionmaker() as session:
-        retriever = HybridRetriever(session, OpenAIQueryEmbedder(openai_client))
+        retriever = HybridRetriever(session, embedder)
         return await retriever.retrieve(request)
 
 
@@ -212,7 +240,7 @@ async def get_provision(
     document_version: str | None = None,
 ) -> ProvisionDocument:
     """Fetch a single EU AI Act provision by type and number."""
-    catalog = await _ensure_catalog(ctx)
+    state, catalog = await _ensure_catalog(ctx)
     if document_version is not None:
         _validate_document_version(document_version, catalog)
         target_version = document_version
@@ -226,7 +254,7 @@ async def get_provision(
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 
-    sessionmaker = ctx.lifespan_context["sessionmaker"]
+    sessionmaker = state.require_sessionmaker()
     async with sessionmaker() as session:
         row = (
             await session.execute(
@@ -274,7 +302,7 @@ async def get_provision(
             citation=Citation(
                 provision_id=provision.id,
                 document_version=act.version,
-                section_type=provision.section_type,
+                section_type=parse_section_type(provision.section_type),
                 article_number=provision.article_number,
                 annex_number=provision.annex_number,
                 recital_number=provision.recital_number,
@@ -335,7 +363,7 @@ def build_get_provision_tool(catalog: CorpusCatalog) -> Tool:
 
 
 @asynccontextmanager
-async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, object]]:
+async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
     async with AsyncExitStack() as stack:
         engine = create_db_engine()
         stack.push_async_callback(engine.dispose)
@@ -349,10 +377,11 @@ async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, object]]:
         server.add_tool(build_get_provision_tool(catalog))
 
         yield {
-            "sessionmaker": sessionmaker,
-            "openai_client": openai_client,
-            "catalog": catalog,
-            "catalog_lock": asyncio.Lock(),
+            "state": ServerState(
+                catalog=catalog,
+                sessionmaker=sessionmaker,
+                embedder=OpenAIQueryEmbedder(openai_client),
+            )
         }
 
 
@@ -361,3 +390,28 @@ mcp = FastMCP(
     lifespan=server_lifespan,
     on_duplicate="replace",
 )
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run the EU AI Act FastMCP server over Streamable HTTP."
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--path", default="/mcp")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    mcp.run(
+        transport="http",
+        host=args.host,
+        port=args.port,
+        path=args.path,
+        show_banner=False,
+    )
+
+
+if __name__ == "__main__":
+    main()

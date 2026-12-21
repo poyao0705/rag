@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from pydantic import ValidationError
 
 import mcp_server.server as server_module
 from documents.models import Act, Provision
@@ -14,11 +15,13 @@ from documents.retrieval.contracts import (
     RetrievalRequest,
     build_filter_conditions,
 )
-from documents.schemas import Citation, build_eli_id
+from documents.schemas import Citation, build_eli_id, parse_section_type
 from mcp_server.server import (
     CorpusCatalog,
+    ServerState,
     build_get_provision_tool,
     build_search_tool,
+    parse_args,
 )
 
 
@@ -96,13 +99,9 @@ def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
     )
 
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(catalog))
-        yield {
-            "sessionmaker": None,
-            "openai_client": None,
-            "catalog": catalog,
-        }
+        yield {"state": ServerState(catalog=catalog)}
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
@@ -152,13 +151,19 @@ def test_mcp_search_routes_default_version_to_effective_corpus(
     monkeypatch.setattr(server_module, "HybridRetriever", _FakeHybridRetriever)
     sessionmaker = _fake_sessionmaker([])
 
+    class _NoopEmbedder:
+        async def embed_query(self, query: str) -> list[float]:
+            return [0.0]
+
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(catalog))
         yield {
-            "sessionmaker": sessionmaker,
-            "openai_client": object(),
-            "catalog": catalog,
+            "state": ServerState(
+                catalog=catalog,
+                sessionmaker=sessionmaker,
+                embedder=_NoopEmbedder(),
+            )
         }
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
@@ -277,6 +282,42 @@ def test_citation_eli_id_property() -> None:
     assert rct.eli_id == "rct_7"
 
 
+@pytest.mark.parametrize(
+    "invalid_kwargs",
+    [
+        {"section_type": "footnote", "article_number": "1"},
+        {"section_type": "article", "article_number": None},
+        {"section_type": "article", "article_number": "   "},
+        {"section_type": "article", "article_number": "5", "recital_number": 7},
+        {"section_type": "annex", "annex_number": None},
+        {"section_type": "annex", "annex_number": "III", "article_number": "5"},
+        {"section_type": "recital", "recital_number": None},
+        {"section_type": "recital", "recital_number": 0},
+        {"section_type": "recital", "recital_number": 7, "annex_number": "I"},
+    ],
+)
+def test_citation_rejects_illegal_section_identifier_states(
+    invalid_kwargs: dict[str, object],
+) -> None:
+    payload: dict[str, object] = {
+        "provision_id": 1,
+        "document_version": "consolidated",
+        "title": "Test Title",
+        "src_url": "https://example.com",
+        **invalid_kwargs,
+    }
+    with pytest.raises(ValidationError):
+        Citation.model_validate(payload)
+
+
+def test_parse_section_type_validates_known_literals() -> None:
+    assert parse_section_type("article") == "article"
+    assert parse_section_type("annex") == "annex"
+    assert parse_section_type("recital") == "recital"
+    with pytest.raises(ValueError, match="Unsupported section_type"):
+        parse_section_type("chapter")
+
+
 class _FakeResult:
     def __init__(
         self,
@@ -369,12 +410,13 @@ def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
     )
 
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_get_provision_tool(catalog))
         yield {
-            "sessionmaker": sessionmaker,
-            "openai_client": None,
-            "catalog": catalog,
+            "state": ServerState(
+                catalog=catalog,
+                sessionmaker=sessionmaker,
+            )
         }
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
@@ -471,15 +513,20 @@ def test_mcp_lazy_reloads_empty_catalog_after_ingest(
         executed=executed_stmts,
     )
 
+    class _NoopEmbedder:
+        async def embed_query(self, query: str) -> list[float]:
+            return [0.0]
+
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(empty_catalog))
         server.add_tool(build_get_provision_tool(empty_catalog))
         yield {
-            "sessionmaker": sessionmaker,
-            "openai_client": object(),
-            "catalog": empty_catalog,
-            "catalog_lock": asyncio.Lock(),
+            "state": ServerState(
+                catalog=empty_catalog,
+                sessionmaker=sessionmaker,
+                embedder=_NoopEmbedder(),
+            )
         }
 
     test_server = FastMCP(
@@ -551,14 +598,14 @@ def test_mcp_get_provision_directly_triggers_lazy_catalog_reload() -> None:
     )
 
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(empty_catalog))
         server.add_tool(build_get_provision_tool(empty_catalog))
         yield {
-            "sessionmaker": sessionmaker,
-            "openai_client": object(),
-            "catalog": empty_catalog,
-            "catalog_lock": asyncio.Lock(),
+            "state": ServerState(
+                catalog=empty_catalog,
+                sessionmaker=sessionmaker,
+            )
         }
 
     test_server = FastMCP(
@@ -585,3 +632,28 @@ def test_mcp_get_provision_directly_triggers_lazy_catalog_reload() -> None:
 
     provision_params = executed_stmts[-1].compile().params
     assert provision_params == {"version_1": "original", "eli_id_1": "rct_7"}
+
+
+def test_mcp_tools_reject_uninitialized_server_state() -> None:
+    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
+    test_server = FastMCP("test-uninitialized")
+    test_server.add_tool(build_search_tool(catalog))
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            with pytest.raises(ToolError, match="MCP server state is not initialized"):
+                await client.call_tool("search_ai_act", {"query": "article 5"})
+
+    asyncio.run(_run())
+
+
+def test_parse_args_defaults_to_local_http_endpoint() -> None:
+    defaults = parse_args([])
+    assert defaults.host == "127.0.0.1"
+    assert defaults.port == 8001
+    assert defaults.path == "/mcp"
+
+    custom = parse_args(["--host", "0.0.0.0", "--port", "9001", "--path", "/custom"])
+    assert custom.host == "0.0.0.0"
+    assert custom.port == 9001
+    assert custom.path == "/custom"

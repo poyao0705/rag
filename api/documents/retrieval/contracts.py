@@ -1,3 +1,4 @@
+from abc import abstractmethod
 from collections.abc import Sequence
 from typing import Annotated, Protocol
 
@@ -5,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import ColumnElement, and_, or_
 
 from documents.models import Chunk, chunks_table
-from documents.schemas import Citation
+from documents.schemas import Citation, parse_section_type
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -38,14 +39,18 @@ class RetrievedChunk(BaseModel):
 class Retriever(Protocol):
     name: str
 
+    @abstractmethod
     async def retrieve(
         self,
         request: RetrievalRequest,
-    ) -> Sequence[RetrievedChunk]: ...
+    ) -> Sequence[RetrievedChunk]:
+        """Return ranked chunks matching the retrieval request."""
 
 
 class QueryEmbedder(Protocol):
-    async def embed_query(self, query: str) -> Sequence[float]: ...
+    @abstractmethod
+    async def embed_query(self, query: str) -> Sequence[float]:
+        """Return an embedding vector for a user query string."""
 
 
 def chunk_to_retrieved(chunk: Chunk, *, score: float) -> RetrievedChunk:
@@ -56,7 +61,7 @@ def chunk_to_retrieved(chunk: Chunk, *, score: float) -> RetrievedChunk:
         title=chunk.title,
         provision_id=chunk.provision_id,
         document_version=chunk.document_version,
-        section_type=chunk.section_type,
+        section_type=parse_section_type(chunk.section_type),
         article_number=chunk.article_number,
         annex_number=chunk.annex_number,
         recital_number=chunk.recital_number,
