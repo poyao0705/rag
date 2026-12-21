@@ -1,7 +1,8 @@
+import asyncio
 import copy
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -123,6 +124,37 @@ def _validate_document_version(document_version: str, catalog: CorpusCatalog) ->
         )
 
 
+async def _ensure_catalog(ctx: Context) -> CorpusCatalog:
+    raw_catalog = ctx.lifespan_context.get("catalog")
+    if isinstance(raw_catalog, CorpusCatalog) and raw_catalog.versions:
+        return raw_catalog
+
+    raw_lock = ctx.lifespan_context.get("catalog_lock")
+    lock = raw_lock if isinstance(raw_lock, asyncio.Lock) else asyncio.Lock()
+    async with lock:
+        current = ctx.lifespan_context.get("catalog")
+        if isinstance(current, CorpusCatalog) and current.versions:
+            return current
+
+        sessionmaker = ctx.lifespan_context.get("sessionmaker")
+        if sessionmaker is None:
+            return (
+                current
+                if isinstance(current, CorpusCatalog)
+                else CorpusCatalog(versions=(), chapters=())
+            )
+
+        async with sessionmaker() as session:
+            reloaded = await load_corpus_catalog(session)
+
+        if reloaded.versions:
+            ctx.lifespan_context["catalog"] = reloaded
+            ctx.fastmcp.add_tool(build_search_tool(reloaded))
+            ctx.fastmcp.add_tool(build_get_provision_tool(reloaded))
+
+        return reloaded
+
+
 async def search_ai_act(
     ctx: Context,
     query: str,
@@ -131,7 +163,7 @@ async def search_ai_act(
     chapter_number: str | None = None,
 ) -> list[RetrievedChunk]:
     """Search the EU AI Act."""
-    catalog: CorpusCatalog = ctx.lifespan_context["catalog"]
+    catalog = await _ensure_catalog(ctx)
     if document_version is not None:
         _validate_document_version(document_version, catalog)
         target_version: str | None = document_version
@@ -180,14 +212,11 @@ async def get_provision(
     document_version: str | None = None,
 ) -> ProvisionDocument:
     """Fetch a single EU AI Act provision by type and number."""
-    catalog: CorpusCatalog = ctx.lifespan_context["catalog"]
+    catalog = await _ensure_catalog(ctx)
     if document_version is not None:
         _validate_document_version(document_version, catalog)
         target_version = document_version
-    elif (
-        section_type == "recital"
-        and ORIGINAL_DOCUMENT_VERSION in catalog.versions
-    ):
+    elif section_type == "recital" and ORIGINAL_DOCUMENT_VERSION in catalog.versions:
         target_version = ORIGINAL_DOCUMENT_VERSION
     else:
         target_version = catalog.default_version or DEFAULT_DOCUMENT_VERSION
@@ -212,13 +241,17 @@ async def get_provision(
 
         if row is None:
             other_versions = (
-                await session.execute(
-                    select(col(Act.version))
-                    .join(Provision, col(Provision.act_id) == col(Act.id))
-                    .where(col(Provision.eli_id) == eli_id)
-                    .order_by(col(Act.version))
+                (
+                    await session.execute(
+                        select(col(Act.version))
+                        .join(Provision, col(Provision.act_id) == col(Act.id))
+                        .where(col(Provision.eli_id) == eli_id)
+                        .order_by(col(Act.version))
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             if other_versions:
                 raise ToolError(
                     f"Provision {eli_id!r} was not found in document_version "
@@ -253,15 +286,23 @@ async def get_provision(
 
 
 def _apply_nullable_string_enum(
-    schema: dict[str, Any],
+    schema: dict[str, object],
     prop_name: str,
     values: tuple[str, ...],
 ) -> None:
     if not values:
         return
-    prop_schema = schema["properties"][prop_name]
-    for option in prop_schema.get("anyOf", ()):
-        if option.get("type") == "string":
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return
+    prop_schema = properties.get(prop_name)
+    if not isinstance(prop_schema, dict):
+        return
+    any_of = prop_schema.get("anyOf")
+    if not isinstance(any_of, list):
+        return
+    for option in any_of:
+        if isinstance(option, dict) and option.get("type") == "string":
             option["enum"] = list(values)
             break
 
@@ -294,7 +335,7 @@ def build_get_provision_tool(catalog: CorpusCatalog) -> Tool:
 
 
 @asynccontextmanager
-async def server_lifespan(server: FastMCP):
+async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, object]]:
     async with AsyncExitStack() as stack:
         engine = create_db_engine()
         stack.push_async_callback(engine.dispose)
@@ -311,6 +352,7 @@ async def server_lifespan(server: FastMCP):
             "sessionmaker": sessionmaker,
             "openai_client": openai_client,
             "catalog": catalog,
+            "catalog_lock": asyncio.Lock(),
         }
 
 

@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -95,7 +96,7 @@ def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
     )
 
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP):
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
         server.add_tool(build_search_tool(catalog))
         yield {
             "sessionmaker": None,
@@ -152,7 +153,7 @@ def test_mcp_search_routes_default_version_to_effective_corpus(
     sessionmaker = _fake_sessionmaker([])
 
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP):
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
         server.add_tool(build_search_tool(catalog))
         yield {
             "sessionmaker": sessionmaker,
@@ -289,7 +290,7 @@ class _FakeResult:
     def first(self) -> Any:
         return self._first_row
 
-    def scalars(self) -> "_FakeResult":
+    def scalars(self) -> _FakeResult:
         return self
 
     def all(self) -> list[Any]:
@@ -300,7 +301,7 @@ def _fake_sessionmaker(results: list[_FakeResult]) -> Any:
     queue = list(results)
 
     class _Session:
-        async def __aenter__(self) -> "_Session":
+        async def __aenter__(self) -> _Session:
             return self
 
         async def __aexit__(self, *args: Any) -> None:
@@ -362,7 +363,7 @@ def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
     )
 
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP):
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
         server.add_tool(build_get_provision_tool(catalog))
         yield {
             "sessionmaker": sessionmaker,
@@ -417,3 +418,91 @@ def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
                 )
 
     asyncio.run(_run())
+
+
+def test_mcp_lazy_reloads_empty_catalog_after_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty_catalog = CorpusCatalog(versions=(), chapters=())
+    captured_requests: list[RetrievalRequest] = []
+
+    class _FakeHybridRetriever:
+        def __init__(self, session: Any, embedder: Any) -> None:
+            pass
+
+        async def retrieve(self, request: RetrievalRequest) -> list[Any]:
+            captured_requests.append(request)
+            return []
+
+    monkeypatch.setattr(server_module, "HybridRetriever", _FakeHybridRetriever)
+
+    original_act = Act(
+        id=2,
+        version="original",
+        content_hash="def",
+        src_url="https://eur-lex.europa.eu/ai-act-orig",
+        celex_id="32024R1689",
+    )
+    recital = Provision(
+        id=99,
+        act_id=2,
+        eli_id="rct_7",
+        section_type="recital",
+        recital_number=7,
+        title="Recital 7",
+        content="Full text of Recital 7.",
+    )
+
+    sessionmaker = _fake_sessionmaker(
+        [
+            _FakeResult(scalar_rows=[]),
+            _FakeResult(scalar_rows=[]),
+            _FakeResult(scalar_rows=["consolidated", "original"]),
+            _FakeResult(scalar_rows=[("I", "GENERAL PROVISIONS")]),
+            _FakeResult(first_row=(recital, original_act)),
+        ]
+    )
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
+        server.add_tool(build_search_tool(empty_catalog))
+        server.add_tool(build_get_provision_tool(empty_catalog))
+        yield {
+            "sessionmaker": sessionmaker,
+            "openai_client": object(),
+            "catalog": empty_catalog,
+            "catalog_lock": asyncio.Lock(),
+        }
+
+    test_server = FastMCP(
+        "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
+    )
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            await client.call_tool("search_ai_act", {"query": "prohibited"})
+            await client.call_tool("search_ai_act", {"query": "prohibited"})
+
+            tools = await client.list_tools()
+            search_tool = next(t for t in tools if t.name == "search_ai_act")
+            assert search_tool.input_schema["properties"]["document_version"]["anyOf"][
+                0
+            ]["enum"] == ["consolidated", "original"]
+
+            recital_result = await client.call_tool(
+                "get_provision",
+                {"section_type": "recital", "number": "7"},
+            )
+            recital_data = recital_result.structured_content
+            assert recital_data is not None
+            assert recital_data["eli_id"] == "rct_7"
+            assert recital_data["citation"]["document_version"] == "original"
+
+    asyncio.run(_run())
+
+    assert [req.filters for req in captured_requests] == [
+        RetrievalFilters(document_version=None, include_original_recitals=False),
+        RetrievalFilters(
+            document_version="consolidated", include_original_recitals=True
+        ),
+    ]
