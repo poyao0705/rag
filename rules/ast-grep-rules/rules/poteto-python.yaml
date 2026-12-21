@@ -1,0 +1,82 @@
+---
+id: poteto-no-python-sleep
+language: Python
+severity: error
+message: >-
+  Raw sleep() calls are banned in product code. Wait on an asyncio.Event,
+  asyncio.Queue, asyncio.wait_for(), or threading.Event instead of guessing
+  a delay.
+ignores:
+  - "**/infra/retry.py"
+  - "**/infra/backoff.py"
+rule:
+  any:
+    - pattern: time.sleep($$$)
+    - pattern: asyncio.sleep($$$)
+    - pattern: sleep($$$)
+---
+id: poteto-no-python-comments
+language: Python
+severity: error
+message: >-
+  Code comments and inline lint suppressions are banned. Rename or refactor
+  for clarity, or encode the constraint as a type, test, or lint rule.
+ignores:
+  - "api/alembic/versions/**"
+  - "api/tests/fixtures/**"
+rule:
+  all:
+    - kind: comment
+    - not:
+        any:
+          - regex: "^#(!|\\s*SPDX-License-Identifier:)"
+          - regex: "^#\\s*(fmt:\\s*(on|off)\\b|https?://)"
+---
+id: poteto-no-direct-env-access
+language: Python
+severity: error
+message: >-
+  Direct environment reads are banned outside core/config.py. Add a typed
+  field to Settings and import settings instead.
+ignores:
+  - "**/core/config.py"
+  - "**/tests/**"
+rule:
+  any:
+    - pattern: os.getenv($$$)
+    - pattern: os.environ.get($$$)
+    - pattern: os.environ[$KEY]
+---
+id: poteto-no-inline-httpx-client
+language: Python
+severity: error
+message: >-
+  Direct httpx client creation and top-level httpx calls are banned outside
+  lifespan.py. Inject HttpClientDep from deps.py instead.
+ignores:
+  - "**/lifespan.py"
+  - "**/scripts/**"
+  - "**/tests/**"
+rule:
+  any:
+    - pattern: httpx.AsyncClient($$$)
+    - pattern: httpx.Client($$$)
+    - pattern: httpx.get($$$)
+    - pattern: httpx.post($$$)
+    - pattern: httpx.put($$$)
+    - pattern: httpx.patch($$$)
+    - pattern: httpx.delete($$$)
+    - pattern: httpx.request($$$)
+---
+id: poteto-no-asyncio-run-in-app
+language: Python
+severity: error
+message: >-
+  asyncio.run() is banned in app runtime code because uvicorn already owns
+  the event loop. Make the caller async and await the coroutine instead.
+ignores:
+  - "**/alembic/**"
+  - "**/scripts/**"
+  - "**/tests/**"
+rule:
+  pattern: asyncio.run($$$)
