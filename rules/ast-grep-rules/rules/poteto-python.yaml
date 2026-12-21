@@ -22,8 +22,8 @@ message: >-
   Code comments and inline lint suppressions are banned. Rename or refactor
   for clarity, or encode the constraint as a type, test, or lint rule.
 ignores:
-  - "api/alembic/versions/**"
-  - "api/tests/fixtures/**"
+  - "**/alembic/versions/**"
+  - "**/tests/fixtures/**"
 rule:
   all:
     - kind: comment
@@ -52,8 +52,8 @@ language: Python
 severity: error
 message: >-
   Direct httpx client creation and top-level httpx calls are banned outside
-  lifespan.py. Register a shared AsyncClient in lifespan.py and inject it
-  via deps.py instead.
+  lifespan.py. Manage a shared AsyncClient in lifespan.py and inject it via
+  deps.py instead.
 ignores:
   - "**/lifespan.py"
   - "**/scripts/**"
