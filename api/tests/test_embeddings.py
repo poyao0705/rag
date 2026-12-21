@@ -60,10 +60,16 @@ def test_create_openai_client_configures_retries_and_timeout() -> None:
     async def _run() -> None:
         async with create_openai_client() as client:
             assert isinstance(client, AsyncOpenAI)
-            assert client.max_retries == 3
-            assert client.timeout == 30.0
+            assert client.max_retries == settings.embedding_max_retries
+            assert client.timeout == settings.embedding_timeout
 
     asyncio.run(_run())
+
+
+def test_embed_texts_rejects_non_positive_batch_size() -> None:
+    endpoint = FakeEmbeddingsEndpoint()
+    with pytest.raises(ValueError, match="batch_size must be positive"):
+        asyncio.run(embed_texts(_fake_client(endpoint), ["a"], batch_size=0))
 
 
 def test_embed_texts_empty_input_skips_api() -> None:

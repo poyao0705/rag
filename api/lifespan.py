@@ -16,7 +16,7 @@ class State(TypedDict):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[State]:
-    setup_logging(settings.env_id)
+    setup_logging(env_id=settings.env_id, log_level=settings.log_level)
 
     async with AsyncExitStack() as stack:
         mcp_toolset = await stack.enter_async_context(

@@ -8,14 +8,13 @@ from core.config import settings
 logger = structlog.get_logger()
 
 EMBEDDING_DIM = 1536
-EMBEDDING_BATCH_SIZE = 100
 
 
 def create_openai_client() -> AsyncOpenAI:
     return AsyncOpenAI(
         api_key=settings.openai_api_key.get_secret_value(),
-        max_retries=3,
-        timeout=30.0,
+        max_retries=settings.embedding_max_retries,
+        timeout=settings.embedding_timeout,
     )
 
 
@@ -23,14 +22,19 @@ async def embed_texts(
     client: AsyncOpenAI,
     texts: Sequence[str],
     *,
-    batch_size: int = EMBEDDING_BATCH_SIZE,
+    batch_size: int | None = None,
 ) -> list[list[float]]:
+    resolved_batch_size = (
+        settings.embedding_batch_size if batch_size is None else batch_size
+    )
+    if resolved_batch_size <= 0:
+        raise ValueError("batch_size must be positive")
     if not texts:
         return []
 
     embeddings: list[list[float]] = []
-    for start in range(0, len(texts), batch_size):
-        batch = list(texts[start : start + batch_size])
+    for start in range(0, len(texts), resolved_batch_size):
+        batch = list(texts[start : start + resolved_batch_size])
         response = await client.embeddings.create(
             model=settings.embedding_model,
             input=batch,
@@ -42,7 +46,7 @@ async def embed_texts(
             "Embedded batch",
             model=settings.embedding_model,
             batch_size=len(batch),
-            progress=f"{min(start + batch_size, len(texts))}/{len(texts)}",
+            progress=f"{min(start + resolved_batch_size, len(texts))}/{len(texts)}",
         )
 
     if len(embeddings) != len(texts):

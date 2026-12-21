@@ -13,13 +13,13 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from agents.agent import (
-    AGENT_OPENAI_MAX_RETRIES,
-    AGENT_OPENAI_TIMEOUT,
+    DEFAULT_USAGE_LIMITS,
     AgentDeps,
     agent,
     create_mcp_toolset,
     model,
 )
+from core.config import settings
 from documents.retrieval.contracts import RetrievedChunk
 from documents.schemas import Citation, ProvisionDocument
 
@@ -230,5 +230,9 @@ def test_verify_citations_retries_on_malformed_cite_tags(bad_output: str) -> Non
 
 
 def test_agent_model_configures_bounded_timeout_and_retries() -> None:
-    assert model.client.timeout == AGENT_OPENAI_TIMEOUT
-    assert model.client.max_retries == AGENT_OPENAI_MAX_RETRIES
+    assert model.model_name == settings.agent_model
+    assert model.client.timeout == settings.agent_openai_timeout
+    assert model.client.max_retries == settings.agent_openai_max_retries
+    assert DEFAULT_USAGE_LIMITS.tool_calls_limit == settings.agent_tool_calls_limit
+    toolset = create_mcp_toolset(_build_fake_mcp())
+    assert toolset.max_retries == settings.mcp_max_retries

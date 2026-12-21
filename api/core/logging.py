@@ -2,8 +2,10 @@ import logging
 
 import structlog
 
+from core.config import LogLevel
 
-def setup_logging(env_id: str = "local") -> None:
+
+def setup_logging(env_id: str = "local", log_level: LogLevel = "INFO") -> None:
     shared_processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
@@ -37,7 +39,7 @@ def setup_logging(env_id: str = "local") -> None:
 
     handler = logging.StreamHandler()
     handler.setFormatter(formatter)
-    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    logging.basicConfig(level=log_level, handlers=[handler], force=True)
 
     for name in ("uvicorn", "uvicorn.error"):
         logging.getLogger(name).handlers = []

@@ -23,7 +23,7 @@ logfire.configure(
     environment=settings.env_id,
 )
 logfire.instrument_pydantic_ai()
-logfire.instrument_httpx(capture_all=True)
+logfire.instrument_httpx(capture_all=settings.otel_capture_http_bodies)
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(api.router)

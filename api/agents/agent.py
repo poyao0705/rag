@@ -17,8 +17,6 @@ from documents.schemas import Citation
 logger = structlog.get_logger()
 
 CITE_PATTERN = re.compile(r"\[cite:([^\]]*)\]")
-AGENT_OPENAI_TIMEOUT = 60.0
-AGENT_OPENAI_MAX_RETRIES = 3
 
 SYSTEM_INSTRUCTIONS = """\
 You are an EU AI Act regulatory assistant.
@@ -38,7 +36,7 @@ before answering.
 insufficient evidence in the EU AI Act rather than guessing.
 """
 
-DEFAULT_USAGE_LIMITS = UsageLimits(tool_calls_limit=8)
+DEFAULT_USAGE_LIMITS = UsageLimits(tool_calls_limit=settings.agent_tool_calls_limit)
 
 
 @dataclass(frozen=True)
@@ -153,17 +151,17 @@ def create_mcp_toolset(target: MCPToolsetClient) -> MCPToolset[AgentDeps]:
         target,
         process_tool_call=process_mcp_tool_call,
         tool_error_behavior="retry",
-        max_retries=2,
+        max_retries=settings.mcp_max_retries,
     )
 
 
 model = OpenAIResponsesModel(
-    "gpt-6-luna",
+    settings.agent_model,
     provider=OpenAIProvider(
         openai_client=AsyncOpenAI(
             api_key=settings.openai_api_key.get_secret_value(),
-            timeout=AGENT_OPENAI_TIMEOUT,
-            max_retries=AGENT_OPENAI_MAX_RETRIES,
+            timeout=settings.agent_openai_timeout,
+            max_retries=settings.agent_openai_max_retries,
         )
     ),
 )

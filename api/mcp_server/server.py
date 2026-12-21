@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
+from core.config import settings
 from core.db import create_db_engine, create_sessionmaker
 from core.embeddings import OpenAIQueryEmbedder, create_openai_client
 from documents.models import Act, Provision
@@ -396,9 +397,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run the EU AI Act FastMCP server over Streamable HTTP."
     )
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8001)
-    parser.add_argument("--path", default="/mcp")
+    parser.add_argument("--host", default=settings.mcp_host)
+    parser.add_argument("--port", type=int, default=settings.mcp_port)
+    parser.add_argument("--path", default=settings.mcp_path)
     return parser.parse_args(argv)
 
 

@@ -244,7 +244,7 @@ async def ingest_source(
 
 
 async def main() -> None:
-    setup_logging(env_id=settings.env_id)
+    setup_logging(env_id=settings.env_id, log_level=settings.log_level)
     engine = create_db_engine()
     sessionmaker = create_sessionmaker(engine)
 

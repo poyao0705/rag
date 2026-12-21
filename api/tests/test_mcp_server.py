@@ -9,6 +9,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
 import mcp_server.server as server_module
+from core.config import settings
 from documents.models import Act, Provision
 from documents.retrieval.contracts import (
     RetrievalFilters,
@@ -647,11 +648,21 @@ def test_mcp_tools_reject_uninitialized_server_state() -> None:
     asyncio.run(_run())
 
 
-def test_parse_args_defaults_to_local_http_endpoint() -> None:
+def test_parse_args_defaults_to_local_http_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     defaults = parse_args([])
     assert defaults.host == "127.0.0.1"
     assert defaults.port == 8001
     assert defaults.path == "/mcp"
+
+    monkeypatch.setattr(settings, "mcp_host", "0.0.0.0")
+    monkeypatch.setattr(settings, "mcp_port", 9000)
+    monkeypatch.setattr(settings, "mcp_path", "/env-mcp")
+    from_settings = parse_args([])
+    assert from_settings.host == "0.0.0.0"
+    assert from_settings.port == 9000
+    assert from_settings.path == "/env-mcp"
 
     custom = parse_args(["--host", "0.0.0.0", "--port", "9001", "--path", "/custom"])
     assert custom.host == "0.0.0.0"
