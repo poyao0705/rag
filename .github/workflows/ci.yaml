@@ -32,4 +32,6 @@ jobs:
           uvx --from ast-grep-cli ast-grep scan
           -r rules/ast-grep-rules/rules/poteto-python.yaml api/
       - name: Pytest
+        env:
+          ENV_ID: testing
         run: uv --directory api run pytest

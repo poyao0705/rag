@@ -1,11 +1,19 @@
+import os
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
+_ENV_FILES = (
+    ("../.env.testing", ".env.testing")
+    if os.getenv("ENV_ID") == "testing"
+    else ("../.env", ".env")
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=("../.env", ".env"),
+        env_file=_ENV_FILES,
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
