@@ -51,6 +51,7 @@ prepend_sys_path = ["."]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.177.1",
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
@@ -92,6 +93,8 @@ check-typed-exception = true
 "typing.Any".msg = "typing.Any disables type checking. Model the data shape with a dataclass, TypedDict, Protocol, or union."
 "typing.cast".msg = "typing.cast hides type mismatches. Narrow with isinstance() or a TypeGuard."
 "importlib.import_module".msg = "Dynamic imports are banned."
+"time.sleep".msg = "Raw time.sleep() is banned. Wait on an event, queue, or bounded timeout instead."
+"asyncio.sleep".msg = "Raw asyncio.sleep() is banned. Wait on an asyncio.Event, Queue, or wait_for() instead."
 
 [tool.mypy]
 python_version = "3.15"
