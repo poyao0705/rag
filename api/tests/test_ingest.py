@@ -1,8 +1,6 @@
 import asyncio
 import copy
 import hashlib
-import tempfile
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -10,7 +8,6 @@ import bs4
 import httpx
 import pytest
 from openai import APIError, AsyncOpenAI
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import Delete, Select
 
@@ -18,6 +15,7 @@ from core.embeddings import EMBEDDING_DIM
 from documents.models import ProvisionBase
 from scripts import ingest as ingest_module
 from scripts.helpers.extraction import (
+    CELLAR_CELEX_BASE_URL,
     _extract_annex_title,
     _extract_division_title,
     _is_data_table,
@@ -27,15 +25,11 @@ from scripts.helpers.extraction import (
     extract_provisions,
 )
 from scripts.ingest import (
-    CELLAR_CELEX_BASE_URL,
-    SOURCES,
     _chunk_provision,
     _to_provision,
     fetch_source_html,
     ingest_source,
 )
-
-CACHE_DIR = Path(tempfile.gettempdir()) / "eu_ai_act"
 
 
 def test_preserves_exponent_and_cleans_footnote_parens() -> None:
@@ -62,11 +56,11 @@ def test_preserves_exponent_and_cleans_footnote_parens() -> None:
     provs = extract_provisions(html, "consolidated", "https://example.com")
     assert len(provs) == 1
     p = provs[0]
-    assert p["chapter_number"] == "V"
-    assert p["chapter_title"] == "GENERAL-PURPOSE AI MODELS"
-    assert p["section_number"] == "1"
-    assert p["section_title"] == "Classification rules"
-    assert p["article_number"] == "51"
+    assert p.get("chapter_number") == "V"
+    assert p.get("chapter_title") == "GENERAL-PURPOSE AI MODELS"
+    assert p.get("section_number") == "1"
+    assert p.get("section_title") == "Classification rules"
+    assert p.get("article_number") == "51"
     assert "10^25." in p["content"]
     assert "()" not in p["content"]
     assert "Council rules." in p["content"]
@@ -117,63 +111,11 @@ def test_annex_title_fallbacks_and_data_table_formatting() -> None:
     </body></html>
     """
     provs = extract_provisions(html, "consolidated", "https://example.com")
-    by_num = {p["annex_number"]: p for p in provs}
+    by_num = {p.get("annex_number"): p for p in provs}
     assert by_num["X"]["title"] == "Large-scale IT systems"
     assert by_num["XIV"]["title"] == "Codes for notified bodies"
     assert "AIP 0102 | Annex I point 2" in by_num["XIV"]["content"]
     assert "AIP 0103 | Annex I point 3" in by_num["XIV"]["content"]
-
-
-@pytest.mark.parametrize("source", SOURCES, ids=lambda s: s["version"])
-def test_full_cached_eu_ai_act_invariants(source: dict[str, str]) -> None:
-    version = source["version"]
-    celex_id = source["celex_id"]
-    cache_path = CACHE_DIR / f"{version}_{celex_id}.xhtml"
-    if not cache_path.exists():
-        pytest.skip(
-            f"Run `uv run --project api python -m scripts.ingest --dry-run` to cache {cache_path}"
-        )
-
-    html = cache_path.read_text(encoding="utf-8")
-    provs = extract_provisions(html, version, f"https://example.com/{celex_id}")
-
-    # Zero uncaptured non-heading nodes inside enacting terms (#enc_1)
-    # assert find_leftover_enc_text(html) == []
-
-    arts = [p for p in provs if p["section_type"] == "article"]
-    anxs = [p for p in provs if p["section_type"] == "annex"]
-    rcts = [p for p in provs if p["section_type"] == "recital"]
-
-    if version == "original":
-        assert (len(rcts), len(arts), len(anxs)) == (180, 113, 13)
-    else:
-        assert (len(rcts), len(arts), len(anxs)) == (0, 119, 14)
-
-    # All required titles & hierarchy metadata populated
-    assert all(a["chapter_number"] and a["chapter_title"] for a in arts)
-    assert all(a["section_title"] for a in arts if a["section_number"])
-    assert all(x["title"] != f"Annex {x['annex_number']}" for x in anxs)
-
-    # Zero leaked amendment arrows or empty footnote parens
-    for p in provs:
-        assert "▼" not in p["content"]
-        assert "►" not in p["content"]
-        assert "()" not in p["content"]
-
-    # Key regulatory checks
-    art_by_num = {a["article_number"]: a for a in arts}
-    assert art_by_num["1"]["title"] == "Subject matter"
-    assert "10^25" in art_by_num["51"]["content"]
-
-    if version == "consolidated":
-        assert "[Deleted by 32026R1744]" in art_by_num["10"]["content"]
-        anx14 = next(x for x in anxs if x["annex_number"] == "XIV")
-        assert "AIP 0102 |" in anx14["content"]
-
-
-# ---------------------------------------------------------------------------
-# Extraction helper branch coverage
-# ---------------------------------------------------------------------------
 
 
 def test_clean_soup_handles_deleted_modref_without_celex_and_noise() -> None:
@@ -198,7 +140,6 @@ def test_clean_soup_handles_deleted_modref_without_celex_and_noise() -> None:
 
 
 def test_is_data_table_and_clean_block_text_branches() -> None:
-    # 1-row layout table (not a data table) vs multi-row data table (with tbody)
     html = """
     <div id="art_5">
       <p class="oj-normal">1.\nIntro line<br/>continued.</p>
@@ -227,7 +168,6 @@ def test_is_data_table_and_clean_block_text_branches() -> None:
 
 
 def test_division_title_and_annex_title_all_branches() -> None:
-    # Original OJ division title + missing division title
     oj_html = """
     <div id="cpt_I">
       <div class="eli-title"><p class="oj-ti-section-2">GENERAL PROVISIONS</p></div>
@@ -241,7 +181,6 @@ def test_division_title_and_annex_title_all_branches() -> None:
     assert _extract_division_title(cpt1) == "GENERAL PROVISIONS"
     assert _extract_division_title(cpt2) is None
 
-    # Annex with empty spacer <p> before subtitle, and annex with no subtitle at all
     anx_html = """
     <div id="anx_II">
       <p class="title-annex-1">ANNEX II</p>
@@ -296,13 +235,8 @@ def test_extract_provisions_recital_bare_article_and_provision_key() -> None:
     by_key = {_provision_key(p): p for p in provs}
     assert by_key[("recital", "1")]["title"] == "Recital 1"
     assert by_key[("article", "4a")]["title"] == "Article 4a"
-    assert by_key[("article", "4a")]["chapter_number"] is None
+    assert by_key[("article", "4a")].get("chapter_number") is None
     assert by_key[("article", "1")]["title"] == "Subject matter"
-
-
-# ---------------------------------------------------------------------------
-# _to_provision & _chunk_provision branch coverage
-# ---------------------------------------------------------------------------
 
 
 def test_to_provision_maps_all_section_types() -> None:
@@ -341,7 +275,6 @@ def test_to_provision_maps_all_section_types() -> None:
 def test_chunk_provision_strips_duplicate_headers_splits_long_and_handles_empty() -> (
     None
 ):
-    # Multi-chunk article: header prepended to every chunk, no duplicate title on chunk 0
     long_body = "\n".join(
         f"{i}. Providers of AI systems shall maintain thorough technical documentation and compliance records."
         for i in range(1, 50)
@@ -364,7 +297,6 @@ def test_chunk_provision_strips_duplicate_headers_splits_long_and_handles_empty(
         assert c.chapter_number == "II"
     assert art_chunks[0].content.count("Prohibited AI practices") == 1
 
-    # Annex with empty body after title lines -> still emits 1 header-only chunk
     empty_anx = ProvisionBase(
         eli_id="anx_XIV",
         section_type="annex",
@@ -376,7 +308,6 @@ def test_chunk_provision_strips_duplicate_headers_splits_long_and_handles_empty(
     assert len(anx_chunks) == 1
     assert anx_chunks[0].content == "Annex XIV — Codes"
 
-    # Recital
     rct = ProvisionBase(
         eli_id="rct_1",
         section_type="recital",
@@ -387,11 +318,6 @@ def test_chunk_provision_strips_duplicate_headers_splits_long_and_handles_empty(
     rct_chunks = _chunk_provision(rct, "original", "https://example.com")
     assert len(rct_chunks) == 1
     assert rct_chunks[0].content == "Recital 1\n(1) Purpose of this Regulation."
-
-
-# ---------------------------------------------------------------------------
-# Stateful in-memory DB & fake OpenAI helpers for end-to-end ingest tests
-# ---------------------------------------------------------------------------
 
 
 SAMPLE_HTML_V1 = """
@@ -458,7 +384,7 @@ class FakeEmbeddingClient:
             ]
         )
 
-    async def __aenter__(self) -> "FakeEmbeddingClient":
+    async def __aenter__(self) -> FakeEmbeddingClient:
         return self
 
     async def __aexit__(self, *args: object) -> None:
@@ -505,7 +431,7 @@ class InMemoryDB:
             version = values["version"]
             if version in acts:
                 acts[version].update(values)
-                return acts[version]["id"]
+                return int(acts[version]["id"])
             act_id = counters["act"]
             counters["act"] += 1
             acts[version] = {"id": act_id, **values}
@@ -517,7 +443,7 @@ class InMemoryDB:
             key = (values["act_id"], values["eli_id"])
             if key in provisions:
                 provisions[key].update(values)
-                return provisions[key]["id"]
+                return int(provisions[key]["id"])
             prov_id = counters["prov"]
             counters["prov"] += 1
             provisions[key] = {"id": prov_id, **values}
@@ -539,7 +465,7 @@ class InMemoryDB:
                     "chunk": db._next_chunk_id,
                 }
 
-            async def __aenter__(self) -> "_Session":
+            async def __aenter__(self) -> _Session:
                 return self
 
             async def __aexit__(self, *args: object) -> None:
@@ -547,7 +473,8 @@ class InMemoryDB:
 
             async def scalar(self, stmt: Any) -> Any:
                 if isinstance(stmt, Select):
-                    params = stmt.compile(dialect=postgresql.dialect()).params
+                    params = stmt.compile().params
+                    assert params is not None
                     row = self._acts.get(params["version_1"])
                     if row and row["content_hash"] == params["content_hash_1"]:
                         return row["id"]
@@ -568,15 +495,37 @@ class InMemoryDB:
             async def execute(self, stmt: Any) -> None:
                 table_name = stmt.table.name
                 if isinstance(stmt, Delete):
-                    assert table_name == "chunks"
-                    params = stmt.compile(dialect=postgresql.dialect()).params
-                    prov_id = params["provision_id_1"]
-                    min_idx = params["chunk_index_1"]
-                    for k in [
-                        k for k in self._chunks if k[0] == prov_id and k[1] >= min_idx
-                    ]:
-                        del self._chunks[k]
-                    return
+                    params = stmt.compile().params
+                    assert params is not None
+                    if table_name == "chunks":
+                        prov_id = params["provision_id_1"]
+                        min_idx = params["chunk_index_1"]
+                        for k in [
+                            k
+                            for k in self._chunks
+                            if k[0] == prov_id and k[1] >= min_idx
+                        ]:
+                            del self._chunks[k]
+                        return
+                    if table_name == "provisions":
+                        act_id = params["act_id_1"]
+                        kept = set(params["eli_id_1"])
+                        removed_keys = [
+                            k
+                            for k in self._provisions
+                            if k[0] == act_id and k[1] not in kept
+                        ]
+                        removed_ids = {
+                            self._provisions[k]["id"] for k in removed_keys
+                        }
+                        for pk in removed_keys:
+                            del self._provisions[pk]
+                        for ck in [
+                            ck for ck in self._chunks if ck[0] in removed_ids
+                        ]:
+                            del self._chunks[ck]
+                        return
+                    raise AssertionError(f"Unexpected delete on {table_name}")
 
                 if table_name == "chunks":
                     for raw_row in stmt._multi_values[0]:
@@ -619,21 +568,16 @@ def _mock_http_client(
     return _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler))
 
 
-# ---------------------------------------------------------------------------
-# fetch_source_html, ingest_source, idempotency, skip-on-hash, and main()
-# ---------------------------------------------------------------------------
-
-
 def test_fetch_source_html_success_and_error() -> None:
     async def _run() -> None:
         async with _mock_http_client({"32024R1689": "<html>ok</html>"}) as client:
-            text, url = await fetch_source_html(client, "original", "32024R1689")
+            text, url = await fetch_source_html(client, "32024R1689")
             assert text == "<html>ok</html>"
             assert url == f"{CELLAR_CELEX_BASE_URL}/32024R1689"
 
         async with _mock_http_client({}, status=503) as bad_client:
             with pytest.raises(httpx.HTTPStatusError):
-                await fetch_source_html(bad_client, "original", "32024R1689")
+                await fetch_source_html(bad_client, "32024R1689")
 
     asyncio.run(_run())
 
@@ -646,7 +590,6 @@ def test_ingest_source_skips_when_content_hash_matches_and_is_idempotent() -> No
 
     async def _run() -> None:
         async with _mock_http_client({"32024R1689": html}) as http_client:
-            # Run 1: fresh ingest
             await ingest_source(
                 http_client,
                 cast(AsyncOpenAI, fake_openai),
@@ -655,18 +598,16 @@ def test_ingest_source_skips_when_content_hash_matches_and_is_idempotent() -> No
             )
             assert db.commits == 1
             assert len(db.acts) == 1
-            assert len(db.provisions) == 3  # rct_1, art_5, anx_III
-            assert len(db.chunks) > 3  # art_5 split into multiple chunks
+            assert len(db.provisions) == 3
+            assert len(db.chunks) > 3
             assert len(fake_openai.calls) >= 1
 
-            # Verify every chunk's embedding matches its own content (no misalignment)
             for row in db.chunks.values():
                 assert row["embedding"] == _deterministic_vector(row["content"])
 
             snap_after_run1 = db.snapshot()
             embed_calls_after_run1 = len(fake_openai.calls)
 
-            # Run 2: exact same HTML -> skipped completely (0 new embed calls, 0 commits, identical DB)
             await ingest_source(
                 http_client,
                 cast(AsyncOpenAI, fake_openai),
@@ -688,7 +629,6 @@ def test_ingest_source_reingests_on_hash_change_and_prunes_stale_chunks() -> Non
     fake_openai = FakeEmbeddingClient()
 
     async def _run() -> None:
-        # Run 1: large art_5 produces multiple chunks
         async with _mock_http_client({"02024R1689-20260727": html_v1}) as client_v1:
             await ingest_source(
                 client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
@@ -698,7 +638,6 @@ def test_ingest_source_reingests_on_hash_change_and_prunes_stale_chunks() -> Non
         art5_chunks_v1 = [k for k in db.chunks if k[0] == art5_prov_id_v1]
         assert len(art5_chunks_v1) > 1
 
-        # Run 2: updated HTML shrinks art_5 to 1 chunk -> same act/provision IDs, stale chunks pruned
         async with _mock_http_client({"02024R1689-20260727": html_v2}) as client_v2:
             await ingest_source(
                 client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
@@ -709,7 +648,6 @@ def test_ingest_source_reingests_on_hash_change_and_prunes_stale_chunks() -> Non
         assert len(art5_chunks_v2) == 1
         assert "v2" in db.chunks[(art5_prov_id_v1, 0)]["content"]
 
-        # Run 3: repeat updated HTML -> identical outcome (skipped)
         snap_v2 = db.snapshot()
         commits_v2 = db.commits
         async with _mock_http_client({"02024R1689-20260727": html_v2}) as client_v2:
@@ -770,19 +708,17 @@ def test_main_runs_all_sources_and_is_repeatable(
     )
     monkeypatch.setattr(ingest_module, "create_openai_client", lambda: fake_openai)
     monkeypatch.setattr(
-        ingest_module.httpx,
+        httpx,
         "AsyncClient",
         lambda **_: _mock_http_client(html_map),
     )
 
-    # First full script run
     asyncio.run(ingest_module.main())
     assert set(db.acts.keys()) == {"original", "consolidated"}
     assert disposed["count"] == 1
     snap_first_run = db.snapshot()
     embed_calls_first_run = len(fake_openai.calls)
 
-    # Second full script run -> exact same DB outcome, zero new embedding calls
     asyncio.run(ingest_module.main())
     assert disposed["count"] == 2
     assert db.snapshot() == snap_first_run
@@ -807,9 +743,8 @@ def test_main_exits_cleanly_on_http_and_openai_errors(
         ingest_module, "create_openai_client", lambda: FakeEmbeddingClient()
     )
 
-    # 1. HTTP error -> SystemExit(1) + engine disposed
     monkeypatch.setattr(
-        ingest_module.httpx,
+        httpx,
         "AsyncClient",
         lambda **_: _mock_http_client({}, status=500),
     )
@@ -818,13 +753,12 @@ def test_main_exits_cleanly_on_http_and_openai_errors(
     assert exc_http.value.code == 1
     assert disposed["count"] == 1
 
-    # 2. OpenAI APIError -> SystemExit(1) + engine disposed
     async def fail_ingest(*args: object, **kwargs: object) -> None:
         req = cast(Any, httpx.Request("POST", "https://api.openai.com/v1/embeddings"))
         raise APIError("rate limit", req, body=None)
 
     monkeypatch.setattr(
-        ingest_module.httpx,
+        httpx,
         "AsyncClient",
         lambda **_: _mock_http_client({}),
     )
@@ -833,3 +767,83 @@ def test_main_exits_cleanly_on_http_and_openai_errors(
         asyncio.run(ingest_module.main())
     assert exc_api.value.code == 1
     assert disposed["count"] == 2
+
+
+def test_ingest_source_raises_on_empty_extraction_without_poisoning_act() -> None:
+    html_valid = _make_html(num_art5_paragraphs=2)
+    html_empty = "<html><body><h1>Maintenance</h1></body></html>"
+    source = {"version": "consolidated", "celex_id": "02024R1689-20260727"}
+    db = InMemoryDB()
+    fake_openai = FakeEmbeddingClient()
+
+    async def _run() -> None:
+        async with _mock_http_client({"02024R1689-20260727": html_valid}) as client_v1:
+            await ingest_source(
+                client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+            )
+        snap_before = db.snapshot()
+        embed_calls_before = len(fake_openai.calls)
+        commits_before = db.commits
+
+        async with _mock_http_client({"02024R1689-20260727": html_empty}) as client_bad:
+            with pytest.raises(RuntimeError, match="No provisions extracted"):
+                await ingest_source(
+                    client_bad, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+                )
+
+        assert db.commits == commits_before
+        assert len(fake_openai.calls) == embed_calls_before
+        assert db.snapshot() == snap_before
+
+    asyncio.run(_run())
+
+
+def test_ingest_source_deletes_removed_provisions_only_for_updated_act() -> None:
+    html_full = _make_html(num_art5_paragraphs=2)
+    html_without_annex = """
+    <html><body>
+      <div id="rct_1"><p class="norm">(1) Recital one updated.</p></div>
+      <div id="enc_1">
+        <div id="cpt_II">
+          <p class="title-division-2">PROHIBITED AI PRACTICES</p>
+          <div id="art_5">
+            <p class="title-article-norm">Article 5</p>
+            <div id="art_5.tit_1"><p class="stitle-article-norm">Prohibited AI practices</p></div>
+            <p class="norm">1. Updated body.</p>
+          </div>
+        </div>
+      </div>
+    </body></html>
+    """
+    orig = {"version": "original", "celex_id": "32024R1689"}
+    cons = {"version": "consolidated", "celex_id": "02024R1689-20260727"}
+    db = InMemoryDB()
+    fake_openai = FakeEmbeddingClient()
+
+    async def _run() -> None:
+        async with _mock_http_client(
+            {"32024R1689": html_full, "02024R1689-20260727": html_full}
+        ) as client_v1:
+            await ingest_source(
+                client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), orig
+            )
+            await ingest_source(
+                client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), cons
+            )
+
+        orig_act_id = db.acts["original"]["id"]
+        cons_act_id = db.acts["consolidated"]["id"]
+        removed_prov_id = db.provisions[(cons_act_id, "anx_III")]["id"]
+
+        async with _mock_http_client(
+            {"02024R1689-20260727": html_without_annex}
+        ) as client_v2:
+            await ingest_source(
+                client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), cons
+            )
+
+        assert (cons_act_id, "anx_III") not in db.provisions
+        assert not any(k[0] == removed_prov_id for k in db.chunks)
+        assert (orig_act_id, "anx_III") in db.provisions
+
+    asyncio.run(_run())

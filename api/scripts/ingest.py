@@ -1,7 +1,3 @@
-# import argparse
-# import json
-# import tempfile
-# from collections import Counter
 import asyncio
 import hashlib
 
@@ -28,25 +24,15 @@ from documents.models import (
     ProvisionBase,
 )
 from documents.schemas import build_eli_id
-from scripts.helpers.extraction import extract_provisions
+from scripts.helpers.extraction import (
+    CELLAR_CELEX_BASE_URL,
+    HEADERS,
+    SOURCES,
+    ExtractedProvision,
+    extract_provisions,
+)
 
 logger = structlog.get_logger()
-
-CELLAR_CELEX_BASE_URL = "https://publications.europa.eu/resource/celex"
-
-
-SOURCES = [
-    {
-        "version": "original",
-        "celex_id": "32024R1689",
-    },
-    {
-        "version": "consolidated",
-        "celex_id": "02024R1689-20260727",
-    },
-]
-
-HEADERS = {"Accept": "application/xhtml+xml", "Accept-Language": "eng"}
 
 TEXT_SPLITTER = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
     model_name=settings.embedding_model,
@@ -57,14 +43,23 @@ TEXT_SPLITTER = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
 )
 
 
-def _to_provision(raw: dict) -> ProvisionBase:
+def _to_provision(raw: ExtractedProvision) -> ProvisionBase:
     section_type = raw["section_type"]
     if section_type == "article":
-        eli_id = build_eli_id("article", raw["article_number"])
+        article_num = raw.get("article_number")
+        if article_num is None:
+            raise ValueError("Article provision missing article_number")
+        eli_id = build_eli_id("article", article_num)
     elif section_type == "annex":
-        eli_id = build_eli_id("annex", raw["annex_number"])
+        annex_num = raw.get("annex_number")
+        if annex_num is None:
+            raise ValueError("Annex provision missing annex_number")
+        eli_id = build_eli_id("annex", annex_num)
     else:
-        eli_id = build_eli_id("recital", raw["recital_number"])
+        recital_num = raw.get("recital_number")
+        if recital_num is None:
+            raise ValueError("Recital provision missing recital_number")
+        eli_id = build_eli_id("recital", recital_num)
 
     return ProvisionBase(
         eli_id=eli_id,
@@ -95,7 +90,6 @@ def _chunk_provision(
     lines = provision.content.splitlines()
     if provision.section_type == "article":
         header = f"Article {provision.article_number} — {provision.title}"
-        # extraction.py includes "Article X" and title as leading lines; avoid duplicating on chunk 0
         if lines and lines[0].lower() == f"article {provision.article_number}".lower():
             lines = lines[1:]
         if lines and lines[0].rstrip("`'") == provision.title:
@@ -131,7 +125,6 @@ def _chunk_provision(
 
 async def fetch_source_html(
     http_client: httpx.AsyncClient,
-    version: str,
     celex_id: str,
 ) -> tuple[str, str]:
     url = f"{CELLAR_CELEX_BASE_URL}/{celex_id}"
@@ -146,9 +139,7 @@ async def ingest_source(
     sessionmaker: async_sessionmaker[AsyncSession],
     source: dict[str, str],
 ) -> None:
-    html, url = await fetch_source_html(
-        http_client, source["version"], source["celex_id"]
-    )
+    html, url = await fetch_source_html(http_client, source["celex_id"])
     act = ActBase(
         version=source["version"],
         celex_id=source["celex_id"],
@@ -167,6 +158,8 @@ async def ingest_source(
         return
 
     raw_provisions = extract_provisions(html, act.version, url)
+    if not raw_provisions:
+        raise RuntimeError(f"No provisions extracted for {act.version!r} from {url}")
     provisions_with_chunks: list[tuple[ProvisionBase, list[ChunkDraft]]] = []
     for raw in raw_provisions:
         provision = _to_provision(raw)
@@ -225,13 +218,19 @@ async def ingest_source(
                     )
                 )
 
-            # Remove stale trailing chunks if re-chunking produced fewer chunks
             await session.execute(
                 delete(Chunk)
                 .where(col(Chunk.provision_id) == provision_id)
                 .where(col(Chunk.chunk_index) >= len(chunks))
             )
             total_chunks += len(chunks)
+
+        kept_eli_ids = [provision.eli_id for provision, _ in provisions_with_chunks]
+        await session.execute(
+            delete(Provision)
+            .where(col(Provision.act_id) == act_id)
+            .where(col(Provision.eli_id).not_in(kept_eli_ids))
+        )
 
         await session.commit()
 
@@ -245,7 +244,6 @@ async def ingest_source(
 
 
 async def main() -> None:
-    # args = parse_args()
     setup_logging(env_id=settings.env_id)
     engine = create_db_engine()
     sessionmaker = create_sessionmaker(engine)
@@ -255,15 +253,20 @@ async def main() -> None:
             httpx.AsyncClient(timeout=30.0, headers=HEADERS) as http_client,
             create_openai_client() as openai_client,
         ):
-            for source in SOURCES:
-                await ingest_source(http_client, openai_client, sessionmaker, source)
+            for version, celex_id in SOURCES.items():
+                await ingest_source(
+                    http_client,
+                    openai_client,
+                    sessionmaker,
+                    {"version": version, "celex_id": celex_id},
+                )
 
     except httpx.HTTPError as e:
-        logger.error("Failed to fetch document", error=str(e))
+        logger.exception("Failed to fetch document", error=str(e))
         raise SystemExit(1) from e
 
     except APIError as e:
-        logger.error("Failed to generate embeddings", error=str(e))
+        logger.exception("Failed to generate embeddings", error=str(e))
         raise SystemExit(1) from e
 
     finally:
