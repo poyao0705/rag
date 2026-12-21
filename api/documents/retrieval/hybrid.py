@@ -8,6 +8,7 @@ from documents.retrieval.contracts import (
     QueryEmbedder,
     RetrievalRequest,
     RetrievedChunk,
+    Retriever,
 )
 from documents.retrieval.vector import VectorRetriever
 
@@ -95,9 +96,11 @@ class HybridRetriever:
 
     def __init__(
         self,
-        session: AsyncSession,
-        embedder: QueryEmbedder,
+        session: AsyncSession | None = None,
+        embedder: QueryEmbedder | None = None,
         *,
+        bm25: Retriever | None = None,
+        vector: Retriever | None = None,
         candidate_top_k: int | None = None,
         rank_constant: int = 60,
         bm25_weight: float = 1.0,
@@ -108,14 +111,34 @@ class HybridRetriever:
         if rank_constant <= 0:
             raise ValueError("rank_constant must be positive")
 
-        self.session = session
-        self.embedder = embedder
+        if bm25 is None:
+            if session is None:
+                raise ValueError(
+                    "session is required when bm25 retriever is not provided"
+                )
+            resolved_bm25: Retriever = BM25Retriever(session)
+        else:
+            resolved_bm25 = bm25
+
+        if vector is None:
+            if session is None:
+                raise ValueError(
+                    "session is required when vector retriever is not provided"
+                )
+            if embedder is None:
+                raise ValueError(
+                    "embedder is required when vector retriever is not provided"
+                )
+            resolved_vector: Retriever = VectorRetriever(session, embedder)
+        else:
+            resolved_vector = vector
+
         self.candidate_top_k = candidate_top_k
         self.rank_constant = rank_constant
         self.bm25_weight = bm25_weight
         self.vector_weight = vector_weight
-        self.bm25 = BM25Retriever(session)
-        self.vector = VectorRetriever(session, embedder)
+        self.bm25 = resolved_bm25
+        self.vector = resolved_vector
 
     async def retrieve(self, request: RetrievalRequest) -> list[RetrievedChunk]:
         branch_k = (

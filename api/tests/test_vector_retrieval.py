@@ -102,7 +102,9 @@ def test_vector_retriever_clamps_ef_search_and_enables_iterative_scan_above_max(
     }
 
 
-def test_vector_retriever_respects_custom_ef_search_floor_and_validates_bounds() -> None:
+def test_vector_retriever_respects_custom_ef_search_floor_and_validates_bounds() -> (
+    None
+):
     retriever, session = _make_retriever(ef_search=100)
 
     asyncio.run(retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=10)))

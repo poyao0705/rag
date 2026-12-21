@@ -1,9 +1,7 @@
 import asyncio
-from typing import Any, cast
 
 import pytest
 import structlog.testing
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from documents.retrieval.contracts import (
     RetrievalRequest,
@@ -13,13 +11,9 @@ from documents.retrieval.hybrid import HybridRetriever
 from documents.schemas import Citation
 
 
-class FakeEmbedder:
-    async def embed_query(self, query: str) -> list[float]:
-        return [0.1, 0.2, 0.3]
-
-
 class StaticBranchRetriever:
-    def __init__(self, results: list[RetrievedChunk]) -> None:
+    def __init__(self, name: str, results: list[RetrievedChunk]) -> None:
+        self.name = name
         self.results = results
         self.requests: list[RetrievalRequest] = []
 
@@ -45,12 +39,6 @@ def _make_chunk(chunk_id: int, score: float, provision_id: int) -> RetrievedChun
 
 
 def test_hybrid_retriever_logs_branch_ranks_and_scores() -> None:
-    retriever = HybridRetriever(
-        cast(AsyncSession, object()),
-        FakeEmbedder(),
-        candidate_top_k=10,
-        rank_constant=60,
-    )
     bm25_results = [
         _make_chunk(chunk_id=10, score=12.5, provision_id=1),
         _make_chunk(chunk_id=20, score=8.0, provision_id=2),
@@ -59,8 +47,12 @@ def test_hybrid_retriever_logs_branch_ranks_and_scores() -> None:
         _make_chunk(chunk_id=30, score=0.91, provision_id=3),
         _make_chunk(chunk_id=20, score=0.84, provision_id=2),
     ]
-    retriever.bm25 = cast(Any, StaticBranchRetriever(bm25_results))
-    retriever.vector = cast(Any, StaticBranchRetriever(vector_results))
+    retriever = HybridRetriever(
+        bm25=StaticBranchRetriever("bm25", bm25_results),
+        vector=StaticBranchRetriever("vector", vector_results),
+        candidate_top_k=10,
+        rank_constant=60,
+    )
 
     with structlog.testing.capture_logs() as logs:
         results = asyncio.run(
@@ -116,10 +108,11 @@ def test_hybrid_retriever_logs_branch_ranks_and_scores() -> None:
 def test_hybrid_retriever_rejects_non_positive_candidate_top_k(
     candidate_top_k: int,
 ) -> None:
+    branch = StaticBranchRetriever("branch", [])
     with pytest.raises(ValueError, match="candidate_top_k must be positive"):
         HybridRetriever(
-            cast(AsyncSession, object()),
-            FakeEmbedder(),
+            bm25=branch,
+            vector=branch,
             candidate_top_k=candidate_top_k,
         )
 
@@ -128,9 +121,15 @@ def test_hybrid_retriever_rejects_non_positive_candidate_top_k(
 def test_hybrid_retriever_rejects_non_positive_rank_constant(
     rank_constant: int,
 ) -> None:
+    branch = StaticBranchRetriever("branch", [])
     with pytest.raises(ValueError, match="rank_constant must be positive"):
         HybridRetriever(
-            cast(AsyncSession, object()),
-            FakeEmbedder(),
+            bm25=branch,
+            vector=branch,
             rank_constant=rank_constant,
         )
+
+
+def test_hybrid_retriever_requires_session_and_embedder_without_branches() -> None:
+    with pytest.raises(ValueError, match="session is required"):
+        HybridRetriever()
