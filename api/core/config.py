@@ -1,4 +1,3 @@
-# Pydantic settings
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
@@ -20,7 +19,7 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     openai_api_key: SecretStr
     mcp_server_url: str = "http://localhost:8001/mcp"
-    otel_exporter_otlp_endpoint: str = "http://localhost:4318"  # otel-tui
+    otel_exporter_otlp_endpoint: str = "http://localhost:6006"
 
     @property
     def postgres_url(self) -> URL:
@@ -34,4 +33,4 @@ class Settings(BaseSettings):
         )
 
 
-settings = Settings()  # type: ignore[call-arg]
+settings = Settings.model_validate({})
