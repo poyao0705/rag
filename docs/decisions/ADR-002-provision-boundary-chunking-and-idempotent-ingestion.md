@@ -19,10 +19,10 @@ Chosen option: **"Provision-first legislative parsing + bounded token splitting 
 ### Rationale
 
 - **Legislative fidelity:** Storing full unchunked provisions in `provisions` (`art_50`, `anx_III`, `rct_7` via `build_eli_id`) allows `get_provision` to return complete legal text while `chunks` optimizes retrieval granularity (`RecursiveCharacterTextSplitter.from_tiktoken_encoder`, `450` tokens, `50` overlap).
-- **Idempotency & cost control:** Each `Act` stores a SHA-256 `content_hash`; unchanged sources are skipped, while changed sources upsert provisions by `(act_id, eli_id)`, upsert chunks by `(provision_id, chunk_index)`, and prune stale chunks.
+- **Idempotency & cost control:** Each `Act` stores a SHA-256 `content_hash`; unchanged sources are skipped. For changed sources, extraction skips non-positive recital IDs and guards against empty scrapes (raising `RuntimeError` rather than wiping existing rows), then upserts provisions by `(act_id, eli_id)`, upserts chunks by `(provision_id, chunk_index)`, and prunes both stale chunks and stale provisions no longer present in the source (`kept_eli_ids`).
 - **Denormalized chunk metadata:** Copying `document_version`, `section_type`, `article_number`, `annex_number`, `recital_number`, `chapter_number`, `title`, and `src_url` onto `Chunk` enables single-table ParadeDB pre-filtering without joins during search.
 - **Effective corpus routing:** Default search queries `consolidated` articles/annexes combined with `original` recitals (`include_original_recitals=True`) so recital context is not lost when querying the latest effective law.
-- **Embedding model:** `text-embedding-3-small` (1536 dimensions) balances retrieval quality, cost, and HNSW index footprint for a single-regulation corpus.
+- **Embedding model:** `EMBEDDING_MODEL` defaults to `text-embedding-3-small` (`1536` dimensions, coupled to the `PgVector(1536)` schema), balancing retrieval quality, cost, and HNSW index footprint for a single-regulation corpus.
 
 ### Consequences
 
