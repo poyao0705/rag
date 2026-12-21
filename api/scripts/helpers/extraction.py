@@ -128,8 +128,14 @@ def extract_provisions(
     soup = clean_soup(html)
     provisions: list[ExtractedProvision] = []
 
-    for div in soup.find_all("div", id=re.compile(r"^rct_\d+$")):
-        num = int(str(div["id"]).removeprefix("rct_"))
+    for div in soup.find_all("div", id=re.compile(r"^rct_[0-9]+$")):
+        raw_id = str(div["id"])
+        try:
+            num = int(raw_id.removeprefix("rct_"))
+        except ValueError as exc:
+            raise ValueError(f"Malformed recital id {raw_id!r}") from exc
+        if num <= 0:
+            continue
         provisions.append(
             {
                 "document_version": version,

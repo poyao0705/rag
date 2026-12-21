@@ -92,6 +92,17 @@ def test_deleted_modref_replaced_and_normal_modref_stripped() -> None:
     assert "6. Next paragraph." in content
 
 
+def test_extract_provisions_skips_non_positive_recital_ids() -> None:
+    html = """
+    <html><body>
+      <div id="rct_0"><p>Invalid zero recital.</p></div>
+      <div id="rct_7"><p>Valid recital seven.</p></div>
+    </body></html>
+    """
+    provs = extract_provisions(html, "original", "https://example.com")
+    assert [p.get("recital_number") for p in provs] == [7]
+
+
 def test_annex_title_fallbacks_and_data_table_formatting() -> None:
     html = """
     <html><body>
