@@ -1,5 +1,6 @@
 import asyncio
 
+import pytest
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic_ai import ModelMessage, ModelResponse, TextPart, ToolCallPart
@@ -11,7 +12,14 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from agents.agent import AgentDeps, agent, create_mcp_toolset
+from agents.agent import (
+    AGENT_OPENAI_MAX_RETRIES,
+    AGENT_OPENAI_TIMEOUT,
+    AgentDeps,
+    agent,
+    create_mcp_toolset,
+    model,
+)
 from documents.retrieval.contracts import RetrievedChunk
 from documents.schemas import Citation, ProvisionDocument
 
@@ -84,9 +92,7 @@ def test_verify_citations_retries_on_unretrieved_id() -> None:
                 parts=[ToolCallPart("search_ai_act", {"query": "prohibited"})]
             )
         if len(calls) == 2:
-            # First draft hallucinates an unretrieved provision_id (999).
             return ModelResponse(parts=[TextPart("Prohibited [cite:999].")])
-        # After ModelRetry feedback, model fixes the citation to 42.
         return ModelResponse(parts=[TextPart("Prohibited [cite:42].")])
 
     async def run() -> tuple[str, AgentDeps]:
@@ -163,7 +169,9 @@ def test_mcp_tool_error_is_traced() -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return ModelResponse(parts=[ToolCallPart("get_provision", {"number": "999"})])
+            return ModelResponse(
+                parts=[ToolCallPart("get_provision", {"number": "999"})]
+            )
         return ModelResponse(parts=[TextPart("Not found in the EU AI Act.")])
 
     async def run() -> tuple[str, AgentDeps]:
@@ -181,3 +189,45 @@ def test_mcp_tool_error_is_traced() -> None:
     assert len(deps.traces) == 1
     assert deps.traces[0].tool_name == "get_provision"
     assert deps.traces[0].status == "error"
+
+
+@pytest.mark.parametrize(
+    "bad_output",
+    [
+        "Prohibited under Article 5 [cite:art_5].",
+        "Prohibited [cite:42, 99].",
+        "Prohibited [cite: 42].",
+        "Prohibited [cite:42] and [cite:art_5].",
+        "Prohibited [cite:٤٢].",
+    ],
+)
+def test_verify_citations_retries_on_malformed_cite_tags(bad_output: str) -> None:
+    calls: list[list[ModelMessage]] = []
+
+    def scripted_model(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        calls.append(messages)
+        if len(calls) == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("search_ai_act", {"query": "prohibited"})]
+            )
+        if len(calls) == 2:
+            return ModelResponse(parts=[TextPart(bad_output)])
+        return ModelResponse(parts=[TextPart("Prohibited [cite:42].")])
+
+    async def run() -> str:
+        deps = AgentDeps()
+        toolset = create_mcp_toolset(_build_fake_mcp())
+        async with toolset:
+            with agent.override(model=FunctionModel(scripted_model)):
+                result = await agent.run(
+                    "What is prohibited?", deps=deps, toolsets=[toolset]
+                )
+        return result.output
+
+    assert asyncio.run(run()) == "Prohibited [cite:42]."
+    assert len(calls) == 3
+
+
+def test_agent_model_configures_bounded_timeout_and_retries() -> None:
+    assert model.client.timeout == AGENT_OPENAI_TIMEOUT
+    assert model.client.max_retries == AGENT_OPENAI_MAX_RETRIES

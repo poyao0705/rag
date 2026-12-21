@@ -1,12 +1,12 @@
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
 
 import structlog
+from openai import AsyncOpenAI
 from pydantic import ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext, ToolReturn, UsageLimits
-from pydantic_ai.mcp import CallToolFunc, MCPToolset, ToolResult
+from pydantic_ai.mcp import CallToolFunc, MCPToolset, MCPToolsetClient, ToolResult
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -16,7 +16,9 @@ from documents.schemas import Citation
 
 logger = structlog.get_logger()
 
-CITE_PATTERN = re.compile(r"\[cite:(\d+)\]")
+CITE_PATTERN = re.compile(r"\[cite:([^\]]+)\]")
+AGENT_OPENAI_TIMEOUT = 60.0
+AGENT_OPENAI_MAX_RETRIES = 3
 
 SYSTEM_INSTRUCTIONS = """\
 You are an EU AI Act regulatory assistant.
@@ -42,7 +44,7 @@ DEFAULT_USAGE_LIMITS = UsageLimits(tool_calls_limit=8)
 @dataclass(frozen=True)
 class ToolTrace:
     tool_name: str
-    args: dict[str, Any]
+    args: dict[str, object]
     status: str
     latency_ms: float
     output_summary: str
@@ -54,15 +56,16 @@ class AgentDeps:
     traces: list[ToolTrace] = field(default_factory=list)
 
 
-def extract_citations(payload: Any) -> list[Citation]:
+def extract_citations(payload: object) -> list[Citation]:
     if isinstance(payload, ToolReturn):
         payload = payload.return_value
 
-    items: list[Any]
+    items: list[object]
     if isinstance(payload, list):
         items = payload
     elif isinstance(payload, dict):
-        items = payload["result"] if isinstance(payload.get("result"), list) else [payload]
+        result_val = payload.get("result")
+        items = result_val if isinstance(result_val, list) else [payload]
     else:
         return []
 
@@ -74,12 +77,12 @@ def extract_citations(payload: Any) -> list[Citation]:
         elif isinstance(raw, dict):
             try:
                 citations.append(Citation.model_validate(raw))
-            except ValidationError:
-                continue
+            except ValidationError as exc:
+                logger.debug("invalid_citation_payload", error=str(exc))
     return citations
 
 
-def _summarize_output(result: Any, citations: list[Citation]) -> str:
+def _summarize_output(result: object, citations: list[Citation]) -> str:
     if isinstance(result, ToolReturn):
         result = result.return_value
     if citations:
@@ -92,7 +95,7 @@ async def process_mcp_tool_call(
     ctx: RunContext[AgentDeps],
     call_tool: CallToolFunc,
     name: str,
-    tool_args: dict[str, Any],
+    tool_args: dict[str, object],
 ) -> ToolResult:
     start = time.perf_counter()
     try:
@@ -145,7 +148,7 @@ async def process_mcp_tool_call(
     return result
 
 
-def create_mcp_toolset(target: Any) -> MCPToolset[AgentDeps]:
+def create_mcp_toolset(target: MCPToolsetClient) -> MCPToolset[AgentDeps]:
     return MCPToolset(
         target,
         process_tool_call=process_mcp_tool_call,
@@ -156,7 +159,13 @@ def create_mcp_toolset(target: Any) -> MCPToolset[AgentDeps]:
 
 model = OpenAIResponsesModel(
     "gpt-6-luna",
-    provider=OpenAIProvider(api_key=settings.openai_api_key),
+    provider=OpenAIProvider(
+        openai_client=AsyncOpenAI(
+            api_key=settings.openai_api_key.get_secret_value(),
+            timeout=AGENT_OPENAI_TIMEOUT,
+            max_retries=AGENT_OPENAI_MAX_RETRIES,
+        )
+    ),
 )
 
 agent = Agent(
@@ -168,12 +177,11 @@ agent = Agent(
 
 @agent.output_validator
 def verify_citations(ctx: RunContext[AgentDeps], output: str) -> str:
-    cited_ids = {int(match) for match in CITE_PATTERN.findall(output)}
-    if not cited_ids:
+    raw_tags = CITE_PATTERN.findall(output)
+    if not raw_tags:
         return output
 
     valid_ids = set(ctx.deps.retrieved_citations)
-    # Include citations returned in earlier turns of the same conversation.
     for message in ctx.messages:
         for part in message.parts:
             if isinstance(part, ToolReturnPart):
@@ -183,15 +191,16 @@ def verify_citations(ctx: RunContext[AgentDeps], output: str) -> str:
                     )
                     valid_ids.add(citation.provision_id)
 
-    invalid_ids = sorted(cited_ids - valid_ids)
-    if invalid_ids:
+    valid_tags = {str(pid) for pid in valid_ids}
+    invalid_tags = sorted({raw for raw in raw_tags if raw not in valid_tags})
+    if invalid_tags:
         hint = (
             f"Valid retrieved provision_ids: {sorted(valid_ids)}."
             if valid_ids
             else "No provisions have been retrieved yet; call a tool first or refuse."
         )
         raise ModelRetry(
-            f"You cited provision_id(s) not present in tool results: {invalid_ids}. "
-            f"{hint} Only cite provision_id values returned by tools."
+            f"Invalid or unretrieved citation tag(s): {invalid_tags}. "
+            f"{hint} Use the exact format [cite:<provision_id>] with one integer per tag."
         )
     return output
