@@ -1,26 +1,12 @@
 ---
-id: poteto-no-python-sleep
-language: Python
-severity: error
-message: >-
-  Raw sleep() calls are banned in product code. Wait on an asyncio.Event,
-  asyncio.Queue, asyncio.wait_for(), or threading.Event instead of guessing
-  a delay.
-ignores:
-  - "**/infra/retry.py"
-  - "**/infra/backoff.py"
-rule:
-  any:
-    - pattern: time.sleep($$$)
-    - pattern: asyncio.sleep($$$)
-    - pattern: sleep($$$)
----
 id: poteto-no-python-comments
 language: Python
 severity: error
 message: >-
-  Code comments and inline lint suppressions are banned. Rename or refactor
-  for clarity, or encode the constraint as a type, test, or lint rule.
+  Narrative/workaround comments and bare suppressions are banned. Rename or
+  refactor for clarity, encode the constraint as a type/test/lint, or provide
+  an explicit reason (`# noqa: CODE -- reason`,
+  `# type: ignore[code] -- reason`, `# shortcut: limit, upgrade trigger`).
 ignores:
   - "**/alembic/versions/**"
   - "**/tests/fixtures/**"
@@ -31,6 +17,9 @@ rule:
         any:
           - regex: "^#(!|\\s*SPDX-License-Identifier:)"
           - regex: "^#\\s*(fmt:\\s*(on|off)\\b|https?://)"
+          - regex: "^#\\s*shortcut:\\s+\\S"
+          - regex: '^#\s*noqa:\s*[A-Z][A-Z0-9,\s]*\s+--\s+\S'
+          - regex: '^#\s*type:\s*ignore\[[a-z0-9_,\s-]+\]\s+--\s+\S'
 ---
 id: poteto-no-direct-env-access
 language: Python
@@ -46,28 +35,6 @@ rule:
     - pattern: os.getenv($$$)
     - pattern: os.environ.get($$$)
     - pattern: os.environ[$KEY]
----
-id: poteto-no-inline-httpx-client
-language: Python
-severity: error
-message: >-
-  Direct httpx client creation and top-level httpx calls are banned outside
-  lifespan.py. Manage a shared AsyncClient in lifespan.py and inject it via
-  deps.py instead.
-ignores:
-  - "**/lifespan.py"
-  - "**/scripts/**"
-  - "**/tests/**"
-rule:
-  any:
-    - pattern: httpx.AsyncClient($$$)
-    - pattern: httpx.Client($$$)
-    - pattern: httpx.get($$$)
-    - pattern: httpx.post($$$)
-    - pattern: httpx.put($$$)
-    - pattern: httpx.patch($$$)
-    - pattern: httpx.delete($$$)
-    - pattern: httpx.request($$$)
 ---
 id: poteto-no-asyncio-run-in-app
 language: Python

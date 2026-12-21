@@ -1,0 +1,31 @@
+---
+id: poteto-no-python-comments
+valid:
+  - "#!/usr/bin/env python3"
+  - "# SPDX-License-Identifier: MIT"
+  - "# fmt: off"
+  - "# fmt: on"
+  - "# https://example.com/spec"
+  - "# shortcut: single-node lock, move to advisory lock above 1 writer"
+  - "x = 1  # noqa: F841 -- external callback signature requires local binding"
+  - "x = y  # type: ignore[assignment] -- third-party stub omits union member"
+invalid:
+  - "# workaround for race condition"
+  - "x = 1  # noqa: F841"
+  - "x = y  # type: ignore[assignment]"
+  - "x = y  # linter-ignore"
+---
+id: poteto-no-direct-env-access
+valid:
+  - "endpoint = settings.otel_exporter_otlp_endpoint"
+  - 'os.environ.setdefault("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)'
+invalid:
+  - 'os.getenv("API_KEY")'
+  - 'os.environ.get("API_KEY")'
+  - 'os.environ["API_KEY"]'
+---
+id: poteto-no-asyncio-run-in-app
+valid:
+  - "result = await fetch_data()"
+invalid:
+  - "asyncio.run(fetch_data())"

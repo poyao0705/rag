@@ -1,18 +1,9 @@
+---
 repos:
   - repo: local
     hooks:
-      - id: no-pi-lens-ignore
-        name: Block pi-lens-ignore suppressions
-        entry: bash -c '! grep -rn "pi-lens-ignore" api/'
-        language: system
-        pass_filenames: false
-      - id: ruff-check
-        name: Lint Python with Ruff
-        entry: uv --directory api run ruff check .
-        language: system
-        pass_filenames: false
-      - id: tach-boundaries
-        name: Check module boundaries with Tach
-        entry: uv --directory api run tach check
+      - id: qa-check-static
+        name: Run fast static QA checks
+        entry: ./scripts/check.sh --static-only
         language: system
         pass_filenames: false

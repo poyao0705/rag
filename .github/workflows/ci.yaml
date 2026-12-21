@@ -12,6 +12,20 @@ permissions:
 jobs:
   qa:
     runs-on: ubuntu-latest
+    services:
+      paradedb:
+        image: paradedb/paradedb:0.27.1-pg18
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: paradedb_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U test -d paradedb_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -19,19 +33,12 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - name: Sync dependencies
         run: uv --directory api sync --frozen
-      - name: Ruff
-        run: uv --directory api run ruff check .
-      - name: Mypy
-        run: uv --directory api run mypy .
-      - name: Tach module boundaries
-        run: uv --directory api run tach check
-      - name: Block pi-lens-ignore suppressions
-        run: '! grep -rn "pi-lens-ignore" api/'
-      - name: Structural ast-grep rules
-        run: >-
-          uvx --from ast-grep-cli ast-grep scan
-          -r rules/ast-grep-rules/rules/poteto-python.yaml api/
-      - name: Pytest
+      - name: Run database migrations
         env:
           ENV_ID: testing
-        run: uv --directory api run pytest
+        run: uv --directory api run alembic upgrade head
+      - name: Run canonical QA checks
+        env:
+          ENV_ID: testing
+          REQUIRE_PARADEDB: "1"
+        run: ./scripts/check.sh
