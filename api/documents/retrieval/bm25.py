@@ -47,6 +47,8 @@ class BM25Retriever:
             if chunk.id is None:
                 continue
             if not isinstance(score, (int, float)):
-                raise TypeError(f"Expected numeric BM25 score, got {type(score).__name__}")
+                raise TypeError(
+                    f"Expected numeric BM25 score, got {type(score).__name__}"
+                )
             retrieved.append(chunk_to_retrieved(chunk, score=score))
         return retrieved

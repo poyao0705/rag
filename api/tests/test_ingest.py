@@ -515,14 +515,10 @@ class InMemoryDB:
                             for k in self._provisions
                             if k[0] == act_id and k[1] not in kept
                         ]
-                        removed_ids = {
-                            self._provisions[k]["id"] for k in removed_keys
-                        }
+                        removed_ids = {self._provisions[k]["id"] for k in removed_keys}
                         for pk in removed_keys:
                             del self._provisions[pk]
-                        for ck in [
-                            ck for ck in self._chunks if ck[0] in removed_ids
-                        ]:
+                        for ck in [ck for ck in self._chunks if ck[0] in removed_ids]:
                             del self._chunks[ck]
                         return
                     raise AssertionError(f"Unexpected delete on {table_name}")
@@ -788,7 +784,10 @@ def test_ingest_source_raises_on_empty_extraction_without_poisoning_act() -> Non
         async with _mock_http_client({"02024R1689-20260727": html_empty}) as client_bad:
             with pytest.raises(RuntimeError, match="No provisions extracted"):
                 await ingest_source(
-                    client_bad, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+                    client_bad,
+                    cast(AsyncOpenAI, fake_openai),
+                    db.sessionmaker(),
+                    source,
                 )
 
         assert db.commits == commits_before
