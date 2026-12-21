@@ -1,4 +1,3 @@
-import os
 import time
 from collections.abc import Awaitable, Callable
 
@@ -18,11 +17,11 @@ from routers import api
 
 logger = structlog.get_logger()
 
-os.environ.setdefault(
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    settings.otel_exporter_otlp_endpoint,
+logfire.configure(
+    send_to_logfire=False,
+    metrics=False,
+    environment=settings.env_id,
 )
-logfire.configure(send_to_logfire=False, metrics=False)
 logfire.instrument_pydantic_ai()
 logfire.instrument_httpx(capture_all=True)
 
