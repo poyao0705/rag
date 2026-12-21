@@ -1,0 +1,35 @@
+---
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Sync dependencies
+        run: uv --directory api sync --frozen
+      - name: Ruff
+        run: uv --directory api run ruff check .
+      - name: Mypy
+        run: uv --directory api run mypy .
+      - name: Tach module boundaries
+        run: uv --directory api run tach check
+      - name: Block pi-lens-ignore suppressions
+        run: '! grep -rn "pi-lens-ignore" api/'
+      - name: Structural ast-grep rules
+        run: >-
+          uvx --from ast-grep-cli ast-grep scan
+          -r rules/ast-grep-rules/rules/poteto-python.yaml api/
+      - name: Pytest
+        run: uv --directory api run pytest

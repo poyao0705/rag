@@ -52,7 +52,8 @@ language: Python
 severity: error
 message: >-
   Direct httpx client creation and top-level httpx calls are banned outside
-  lifespan.py. Inject HttpClientDep from deps.py instead.
+  lifespan.py. Register a shared AsyncClient in lifespan.py and inject it
+  via deps.py instead.
 ignores:
   - "**/lifespan.py"
   - "**/scripts/**"

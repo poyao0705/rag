@@ -6,6 +6,11 @@ repos:
         entry: bash -c '! grep -rn "pi-lens-ignore" api/'
         language: system
         pass_filenames: false
+      - id: ruff-check
+        name: Lint Python with Ruff
+        entry: uv --directory api run ruff check .
+        language: system
+        pass_filenames: false
       - id: tach-boundaries
         name: Check module boundaries with Tach
         entry: uv --directory api run tach check

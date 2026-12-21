@@ -1,6 +1,0 @@
-{
-  "ignore": ["api/alembic/versions/**"],
-  "dispatch": {
-    "disabledRunners": ["pyright"]
-  }
-}
