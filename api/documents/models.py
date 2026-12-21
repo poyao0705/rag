@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from paradedb import ParadeDBField, PgVector, tokenizer
 from sqlalchemy import Column, Index, Table, UniqueConstraint
 from sqlmodel import Field, SQLModel
@@ -13,7 +15,8 @@ class ActBase(SQLModel):
 
 
 class Act(ActBase, table=True):
-    __tablename__ = "acts"  # type: ignore[assignment]
+    if not TYPE_CHECKING:
+        __tablename__ = "acts"
     id: int | None = Field(default=None, primary_key=True)
 
 
@@ -32,7 +35,8 @@ class ProvisionBase(SQLModel):
 
 
 class Provision(ProvisionBase, table=True):
-    __tablename__ = "provisions"  # type: ignore[assignment]
+    if not TYPE_CHECKING:
+        __tablename__ = "provisions"
     __table_args__ = (
         UniqueConstraint("act_id", "eli_id", name="uq_provisions_act_eli"),
     )
@@ -44,7 +48,6 @@ class Provision(ProvisionBase, table=True):
 class ChunkBase(SQLModel):
     chunk_index: int
     content: str
-    # Denormalized metadata for single-table ParadeDB BM25 + pgvector pre-filtering
     document_version: str = Field(index=True)
     section_type: str = Field(index=True)
     article_number: str | None = Field(default=None, index=True)
@@ -56,7 +59,8 @@ class ChunkBase(SQLModel):
 
 
 class Chunk(ChunkBase, table=True):
-    __tablename__ = "chunks"  # type: ignore[assignment]
+    if not TYPE_CHECKING:
+        __tablename__ = "chunks"
     __table_args__ = (
         UniqueConstraint("provision_id", "chunk_index", name="uq_chunks_provision_idx"),
     )
@@ -75,7 +79,7 @@ class ChunkDraft(ChunkBase):
     embedding: list[float] | None = None
 
 
-chunks_table: Table = Chunk.__table__  # type: ignore[assignment]
+chunks_table: Table = SQLModel.metadata.tables["chunks"]
 
 Index(
     "ix_chunks_search",

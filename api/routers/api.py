@@ -1,4 +1,3 @@
-# from chats.router import router as chats_router
 from fastapi import APIRouter
 
 from . import chats

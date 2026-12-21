@@ -1,4 +1,3 @@
-# api/core/db.py
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,

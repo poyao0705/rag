@@ -81,11 +81,9 @@ def test_embed_texts_batches_and_preserves_order() -> None:
 
     assert len(vectors) == 5
     assert all(len(v) == EMBEDDING_DIM for v in vectors)
-    # 5 texts with batch_size=2 -> 3 batches (2, 2, 1)
     assert [len(c["input"]) for c in endpoint.calls] == [2, 2, 1]
     assert all(c["model"] == settings.embedding_model for c in endpoint.calls)
     assert all(c["dimensions"] == EMBEDDING_DIM for c in endpoint.calls)
-    # Out-of-order responses were re-sorted by item.index per batch
     assert [v[0] for v in vectors] == [100.0, 101.0, 200.0, 201.0, 300.0]
 
 
