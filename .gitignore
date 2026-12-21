@@ -4,3 +4,4 @@ __pycache__
 .env
 compose.override.yaml
 docs/superpowers
+.pi-lens.json
