@@ -16,7 +16,7 @@ from documents.schemas import Citation
 
 logger = structlog.get_logger()
 
-CITE_PATTERN = re.compile(r"\[cite:([^\]]+)\]")
+CITE_PATTERN = re.compile(r"\[cite:([^\]]*)\]")
 AGENT_OPENAI_TIMEOUT = 60.0
 AGENT_OPENAI_MAX_RETRIES = 3
 

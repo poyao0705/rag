@@ -199,6 +199,7 @@ def test_mcp_tool_error_is_traced() -> None:
         "Prohibited [cite: 42].",
         "Prohibited [cite:42] and [cite:art_5].",
         "Prohibited [cite:٤٢].",
+        "Prohibited [cite:].",
     ],
 )
 def test_verify_citations_retries_on_malformed_cite_tags(bad_output: str) -> None:

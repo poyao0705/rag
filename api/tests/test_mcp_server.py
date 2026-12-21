@@ -297,7 +297,11 @@ class _FakeResult:
         return self._scalar_rows
 
 
-def _fake_sessionmaker(results: list[_FakeResult]) -> Any:
+def _fake_sessionmaker(
+    results: list[_FakeResult],
+    *,
+    executed: list[Any] | None = None,
+) -> Any:
     queue = list(results)
 
     class _Session:
@@ -308,6 +312,8 @@ def _fake_sessionmaker(results: list[_FakeResult]) -> Any:
             return None
 
         async def execute(self, stmt: Any) -> _FakeResult:
+            if executed is not None:
+                executed.append(stmt)
             return queue.pop(0)
 
     return lambda: _Session()
@@ -453,6 +459,7 @@ def test_mcp_lazy_reloads_empty_catalog_after_ingest(
         content="Full text of Recital 7.",
     )
 
+    executed_stmts: list[Any] = []
     sessionmaker = _fake_sessionmaker(
         [
             _FakeResult(scalar_rows=[]),
@@ -460,7 +467,8 @@ def test_mcp_lazy_reloads_empty_catalog_after_ingest(
             _FakeResult(scalar_rows=["consolidated", "original"]),
             _FakeResult(scalar_rows=[("I", "GENERAL PROVISIONS")]),
             _FakeResult(first_row=(recital, original_act)),
-        ]
+        ],
+        executed=executed_stmts,
     )
 
     @asynccontextmanager
@@ -488,6 +496,10 @@ def test_mcp_lazy_reloads_empty_catalog_after_ingest(
             assert search_tool.input_schema["properties"]["document_version"]["anyOf"][
                 0
             ]["enum"] == ["consolidated", "original"]
+            provision_tool = next(t for t in tools if t.name == "get_provision")
+            assert provision_tool.input_schema["properties"]["document_version"][
+                "anyOf"
+            ][0]["enum"] == ["consolidated", "original"]
 
             recital_result = await client.call_tool(
                 "get_provision",
@@ -506,3 +518,70 @@ def test_mcp_lazy_reloads_empty_catalog_after_ingest(
             document_version="consolidated", include_original_recitals=True
         ),
     ]
+    provision_params = executed_stmts[-1].compile().params
+    assert provision_params == {"version_1": "original", "eli_id_1": "rct_7"}
+
+
+def test_mcp_get_provision_directly_triggers_lazy_catalog_reload() -> None:
+    empty_catalog = CorpusCatalog(versions=(), chapters=())
+    original_act = Act(
+        id=2,
+        version="original",
+        content_hash="def",
+        src_url="https://eur-lex.europa.eu/ai-act-orig",
+        celex_id="32024R1689",
+    )
+    recital = Provision(
+        id=99,
+        act_id=2,
+        eli_id="rct_7",
+        section_type="recital",
+        recital_number=7,
+        title="Recital 7",
+        content="Full text of Recital 7.",
+    )
+    executed_stmts: list[Any] = []
+    sessionmaker = _fake_sessionmaker(
+        [
+            _FakeResult(scalar_rows=["consolidated", "original"]),
+            _FakeResult(scalar_rows=[("I", "GENERAL PROVISIONS")]),
+            _FakeResult(first_row=(recital, original_act)),
+        ],
+        executed=executed_stmts,
+    )
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, Any]]:
+        server.add_tool(build_search_tool(empty_catalog))
+        server.add_tool(build_get_provision_tool(empty_catalog))
+        yield {
+            "sessionmaker": sessionmaker,
+            "openai_client": object(),
+            "catalog": empty_catalog,
+            "catalog_lock": asyncio.Lock(),
+        }
+
+    test_server = FastMCP(
+        "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
+    )
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            recital_result = await client.call_tool(
+                "get_provision",
+                {"section_type": "recital", "number": "7"},
+            )
+            recital_data = recital_result.structured_content
+            assert recital_data is not None
+            assert recital_data["eli_id"] == "rct_7"
+
+            tools = await client.list_tools()
+            provision_tool = next(t for t in tools if t.name == "get_provision")
+            assert provision_tool.input_schema["properties"]["document_version"][
+                "anyOf"
+            ][0]["enum"] == ["consolidated", "original"]
+
+    asyncio.run(_run())
+
+    provision_params = executed_stmts[-1].compile().params
+    assert provision_params == {"version_1": "original", "eli_id_1": "rct_7"}
