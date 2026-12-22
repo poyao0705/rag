@@ -13,7 +13,7 @@ from documents.retrieval.bm25 import BM25Retriever
 from documents.retrieval.contracts import RetrievalFilters, RetrievalRequest
 from documents.retrieval.hybrid import HybridRetriever
 from documents.retrieval.vector import VectorRetriever
-from mcp_server.server import load_corpus_catalog
+from mcp_server.catalog import load_corpus_catalog
 
 SMOKE_VERSION = "__smoke_paradedb__"
 SMOKE_EMBEDDING = [0.1] * EMBEDDING_DIM

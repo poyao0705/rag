@@ -1,14 +1,14 @@
 import argparse
 import asyncio
-import copy
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
+from typing import Self
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
@@ -18,7 +18,6 @@ from core.embeddings import OpenAIQueryEmbedder, create_openai_client
 from documents.models import Act, Provision
 from documents.retrieval.contracts import (
     QueryEmbedder,
-    RetrievalFilters,
     RetrievalRequest,
     RetrievedChunk,
 )
@@ -30,41 +29,13 @@ from documents.schemas import (
     build_eli_id,
     parse_section_type,
 )
+from mcp_server.catalog import (
+    CorpusCatalog,
+    apply_tool_metadata,
+    load_corpus_catalog,
+)
 
 DEFAULT_SEARCH_TOP_K = 10
-DEFAULT_DOCUMENT_VERSION = "consolidated"
-ORIGINAL_DOCUMENT_VERSION = "original"
-
-BASE_SEARCH_DESCRIPTION = (
-    "Search the EU AI Act using hybrid BM25 + vector retrieval. "
-    "Leave section_type and chapter_number unset for general questions; "
-    "only set them when the user explicitly narrows scope. "
-    "Note: chapter_number applies to articles only (annexes and recitals have no chapter)."
-)
-
-BASE_GET_PROVISION_DESCRIPTION = (
-    "Fetch the complete, unchunked text of a specific EU AI Act provision "
-    "(article, annex, or recital) by its identifier. Use this when the user "
-    "references a specific provision (e.g. Article 50, Annex III, Recital 7) "
-    "or to read the full text of a provision found via search_ai_act."
-)
-
-
-@dataclass(frozen=True)
-class CorpusCatalog:
-    versions: tuple[str, ...]
-    chapters: tuple[tuple[str, str | None], ...]
-
-    @property
-    def chapter_numbers(self) -> tuple[str, ...]:
-        return tuple(number for number, _ in self.chapters)
-
-    @property
-    def default_version(self) -> str | None:
-        if DEFAULT_DOCUMENT_VERSION in self.versions:
-            return DEFAULT_DOCUMENT_VERSION
-        return self.versions[0] if self.versions else None
-
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -72,116 +43,27 @@ SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 @dataclass
 class ServerState:
     catalog: CorpusCatalog
-    sessionmaker: SessionFactory | None = None
-    embedder: QueryEmbedder | None = None
+    sessionmaker: SessionFactory
+    embedder: QueryEmbedder
     catalog_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
-    def require_sessionmaker(self) -> SessionFactory:
-        if self.sessionmaker is None:
-            raise ToolError("Database session factory is not configured.")
-        return self.sessionmaker
-
-    def require_embedder(self) -> QueryEmbedder:
-        if self.embedder is None:
-            raise ToolError("Query embedder is not configured.")
-        return self.embedder
-
-
-def _get_state(ctx: Context) -> ServerState:
-    state = ctx.lifespan_context.get("state")
-    if not isinstance(state, ServerState):
-        raise ToolError("MCP server state is not initialized.")
-    return state
-
-
-async def load_corpus_catalog(session: AsyncSession) -> CorpusCatalog:
-    version_rows = (
-        (await session.execute(select(col(Act.version)).order_by(col(Act.version))))
-        .scalars()
-        .all()
-    )
-
-    chapter_rows = (
-        await session.execute(
-            select(
-                col(Provision.chapter_number),
-                func.min(col(Provision.chapter_title)),
-            )
-            .where(col(Provision.chapter_number).is_not(None))
-            .group_by(col(Provision.chapter_number))
-            .order_by(func.min(col(Provision.id)))
-        )
-    ).all()
-
-    chapters = tuple(
-        (chapter_number, chapter_title)
-        for chapter_number, chapter_title in chapter_rows
-        if chapter_number is not None
-    )
-    return CorpusCatalog(versions=tuple(version_rows), chapters=chapters)
-
-
-def _format_version_hint(catalog: CorpusCatalog) -> str | None:
-    if not catalog.versions:
-        return None
-    versions_str = ", ".join(catalog.versions)
-    return (
-        f"Available document_version values: {versions_str}. "
-        "Leave document_version unset (null) for the latest effective text "
-        "(consolidated articles & annexes plus original recitals), "
-        "or pass a specific version to restrict strictly to that version."
-    )
-
-
-def _format_search_description(catalog: CorpusCatalog) -> str:
-    parts = [BASE_SEARCH_DESCRIPTION]
-    if version_hint := _format_version_hint(catalog):
-        parts.append(version_hint)
-    if catalog.chapters:
-        chapter_lines = "\n".join(
-            f"- {num}: {title}" if title else f"- {num}"
-            for num, title in catalog.chapters
-        )
-        parts.append(f"Available chapters:\n{chapter_lines}")
-    return "\n\n".join(parts)
-
-
-def _format_get_provision_description(catalog: CorpusCatalog) -> str:
-    parts = [BASE_GET_PROVISION_DESCRIPTION]
-    if version_hint := _format_version_hint(catalog):
-        parts.append(version_hint)
-    return "\n\n".join(parts)
-
-
-def _validate_document_version(document_version: str, catalog: CorpusCatalog) -> None:
-    if catalog.versions and document_version not in catalog.versions:
-        raise ToolError(
-            f"Unknown document_version {document_version!r}. "
-            f"Valid options: {list(catalog.versions)}"
-        )
-
-
-async def _ensure_catalog(ctx: Context) -> tuple[ServerState, CorpusCatalog]:
-    state = _get_state(ctx)
-    if state.catalog.versions:
-        return state, state.catalog
-
-    async with state.catalog_lock:
+    @classmethod
+    async def from_context(cls, ctx: Context) -> Self:
+        state = ctx.lifespan_context.get("state")
+        if not isinstance(state, cls):
+            raise ToolError("MCP server state is not initialized.")
         if state.catalog.versions:
-            return state, state.catalog
+            return state
 
-        if state.sessionmaker is None:
-            return state, state.catalog
-
-        async with state.sessionmaker() as session:
-            reloaded = await load_corpus_catalog(session)
-
-        if reloaded.versions:
-            state.catalog = reloaded
-            ctx.fastmcp.add_tool(build_search_tool(reloaded))
-            ctx.fastmcp.add_tool(build_get_provision_tool(reloaded))
-
-        return state, reloaded
+        async with state.catalog_lock:
+            if state.catalog.versions:
+                return state
+            async with state.sessionmaker() as session:
+                reloaded = await load_corpus_catalog(session)
+            if reloaded.versions:
+                state.catalog = reloaded
+                register_tools(ctx.fastmcp, reloaded)
+        return state
 
 
 async def search_ai_act(
@@ -192,46 +74,20 @@ async def search_ai_act(
     chapter_number: str | None = None,
 ) -> list[RetrievedChunk]:
     """Search the EU AI Act."""
-    state, catalog = await _ensure_catalog(ctx)
-    if document_version is not None:
-        _validate_document_version(document_version, catalog)
-        target_version: str | None = document_version
-        include_original_recitals = False
-    else:
-        target_version = catalog.default_version
-        include_original_recitals = (
-            target_version is not None
-            and target_version != ORIGINAL_DOCUMENT_VERSION
-            and ORIGINAL_DOCUMENT_VERSION in catalog.versions
-        )
-
-    if (
-        chapter_number is not None
-        and catalog.chapter_numbers
-        and chapter_number not in catalog.chapter_numbers
-    ):
-        raise ToolError(
-            f"Unknown chapter_number {chapter_number!r}. "
-            f"Valid options: {list(catalog.chapter_numbers)}"
-        )
-
-    sessionmaker = state.require_sessionmaker()
-    embedder = state.require_embedder()
-
+    state = await ServerState.from_context(ctx)
+    filters = state.catalog.resolve_search_filters(
+        document_version=document_version,
+        section_type=section_type,
+        chapter_number=chapter_number,
+    )
     request = RetrievalRequest(
         query=query,
         top_k=DEFAULT_SEARCH_TOP_K,
-        filters=RetrievalFilters(
-            document_version=target_version,
-            include_original_recitals=include_original_recitals,
-            section_type=section_type,
-            chapter_number=chapter_number,
-        ),
+        filters=filters,
     )
 
-    async with sessionmaker() as session:
-        retriever = HybridRetriever(session, embedder)
-        return await retriever.retrieve(request)
+    async with state.sessionmaker() as session:
+        return await HybridRetriever(session, state.embedder).retrieve(request)
 
 
 async def get_provision(
@@ -241,22 +97,18 @@ async def get_provision(
     document_version: str | None = None,
 ) -> ProvisionDocument:
     """Fetch a single EU AI Act provision by type and number."""
-    state, catalog = await _ensure_catalog(ctx)
-    if document_version is not None:
-        _validate_document_version(document_version, catalog)
-        target_version = document_version
-    elif section_type == "recital" and ORIGINAL_DOCUMENT_VERSION in catalog.versions:
-        target_version = ORIGINAL_DOCUMENT_VERSION
-    else:
-        target_version = catalog.default_version or DEFAULT_DOCUMENT_VERSION
+    state = await ServerState.from_context(ctx)
+    target_version = state.catalog.resolve_provision_version(
+        section_type=section_type,
+        document_version=document_version,
+    )
 
     try:
         eli_id = build_eli_id(section_type, number)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 
-    sessionmaker = state.require_sessionmaker()
-    async with sessionmaker() as session:
+    async with state.sessionmaker() as session:
         row = (
             await session.execute(
                 select(Provision, Act)
@@ -314,53 +166,28 @@ async def get_provision(
         )
 
 
-def _apply_nullable_string_enum(
-    schema: dict[str, object],
-    prop_name: str,
-    values: tuple[str, ...],
-) -> None:
-    if not values:
-        return
-    properties = schema.get("properties")
-    if not isinstance(properties, dict):
-        return
-    prop_schema = properties.get(prop_name)
-    if not isinstance(prop_schema, dict):
-        return
-    any_of = prop_schema.get("anyOf")
-    if not isinstance(any_of, list):
-        return
-    for option in any_of:
-        if isinstance(option, dict) and option.get("type") == "string":
-            option["enum"] = list(values)
-            break
-
-
 def build_search_tool(catalog: CorpusCatalog) -> Tool:
-    tool = Tool.from_function(search_ai_act)
-    schema = copy.deepcopy(tool.parameters)
-    _apply_nullable_string_enum(schema, "document_version", catalog.versions)
-    _apply_nullable_string_enum(schema, "chapter_number", catalog.chapter_numbers)
-
-    return tool.model_copy(
-        update={
-            "parameters": schema,
-            "description": _format_search_description(catalog),
-        }
+    return apply_tool_metadata(
+        Tool.from_function(search_ai_act),
+        description=catalog.search_description(),
+        enum_fields={
+            "document_version": catalog.versions,
+            "chapter_number": catalog.chapter_numbers,
+        },
     )
 
 
 def build_get_provision_tool(catalog: CorpusCatalog) -> Tool:
-    tool = Tool.from_function(get_provision)
-    schema = copy.deepcopy(tool.parameters)
-    _apply_nullable_string_enum(schema, "document_version", catalog.versions)
-
-    return tool.model_copy(
-        update={
-            "parameters": schema,
-            "description": _format_get_provision_description(catalog),
-        }
+    return apply_tool_metadata(
+        Tool.from_function(get_provision),
+        description=catalog.get_provision_description(),
+        enum_fields={"document_version": catalog.versions},
     )
+
+
+def register_tools(server: FastMCP, catalog: CorpusCatalog) -> None:
+    server.add_tool(build_search_tool(catalog))
+    server.add_tool(build_get_provision_tool(catalog))
 
 
 @asynccontextmanager
@@ -374,8 +201,7 @@ async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerSta
         async with sessionmaker() as session:
             catalog = await load_corpus_catalog(session)
 
-        server.add_tool(build_search_tool(catalog))
-        server.add_tool(build_get_provision_tool(catalog))
+        register_tools(server, catalog)
 
         yield {
             "state": ServerState(

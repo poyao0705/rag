@@ -17,13 +17,30 @@ from documents.retrieval.contracts import (
     build_filter_conditions,
 )
 from documents.schemas import Citation, build_eli_id, parse_section_type
+from mcp_server.catalog import CorpusCatalog
 from mcp_server.server import (
-    CorpusCatalog,
     ServerState,
     build_get_provision_tool,
     build_search_tool,
     parse_args,
 )
+
+
+class _NoopEmbedder:
+    async def embed_query(self, query: str) -> list[float]:
+        return [0.0]
+
+
+def _make_state(
+    catalog: CorpusCatalog,
+    *,
+    sessionmaker: Any = None,
+) -> ServerState:
+    return ServerState(
+        catalog=catalog,
+        sessionmaker=sessionmaker or _fake_sessionmaker([]),
+        embedder=_NoopEmbedder(),
+    )
 
 
 def test_build_filter_conditions_includes_original_recitals_when_enabled() -> None:
@@ -102,7 +119,7 @@ def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
     @asynccontextmanager
     async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(catalog))
-        yield {"state": ServerState(catalog=catalog)}
+        yield {"state": _make_state(catalog)}
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
@@ -152,20 +169,10 @@ def test_mcp_search_routes_default_version_to_effective_corpus(
     monkeypatch.setattr(server_module, "HybridRetriever", _FakeHybridRetriever)
     sessionmaker = _fake_sessionmaker([])
 
-    class _NoopEmbedder:
-        async def embed_query(self, query: str) -> list[float]:
-            return [0.0]
-
     @asynccontextmanager
     async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(catalog))
-        yield {
-            "state": ServerState(
-                catalog=catalog,
-                sessionmaker=sessionmaker,
-                embedder=_NoopEmbedder(),
-            )
-        }
+        yield {"state": _make_state(catalog, sessionmaker=sessionmaker)}
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
@@ -413,12 +420,7 @@ def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
     @asynccontextmanager
     async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_get_provision_tool(catalog))
-        yield {
-            "state": ServerState(
-                catalog=catalog,
-                sessionmaker=sessionmaker,
-            )
-        }
+        yield {"state": _make_state(catalog, sessionmaker=sessionmaker)}
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
@@ -514,21 +516,11 @@ def test_mcp_lazy_reloads_empty_catalog_after_ingest(
         executed=executed_stmts,
     )
 
-    class _NoopEmbedder:
-        async def embed_query(self, query: str) -> list[float]:
-            return [0.0]
-
     @asynccontextmanager
     async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(empty_catalog))
         server.add_tool(build_get_provision_tool(empty_catalog))
-        yield {
-            "state": ServerState(
-                catalog=empty_catalog,
-                sessionmaker=sessionmaker,
-                embedder=_NoopEmbedder(),
-            )
-        }
+        yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
 
     test_server = FastMCP(
         "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
@@ -602,12 +594,7 @@ def test_mcp_get_provision_directly_triggers_lazy_catalog_reload() -> None:
     async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(build_search_tool(empty_catalog))
         server.add_tool(build_get_provision_tool(empty_catalog))
-        yield {
-            "state": ServerState(
-                catalog=empty_catalog,
-                sessionmaker=sessionmaker,
-            )
-        }
+        yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
 
     test_server = FastMCP(
         "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
