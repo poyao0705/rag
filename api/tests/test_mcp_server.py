@@ -217,6 +217,7 @@ def test_build_get_provision_tool_injects_version_enum() -> None:
     ]
     assert props["document_version"]["default"] is None
     assert props["section_type"]["enum"] == ["article", "annex", "recital"]
+    assert "article number" in props["number"]["description"]
     assert tool.description is not None
     assert "consolidated, original" in tool.description
 

@@ -3,11 +3,12 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Self
+from typing import Annotated, Self
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
@@ -93,7 +94,15 @@ async def search_ai_act(
 async def get_provision(
     ctx: Context,
     section_type: SectionType,
-    number: str,
+    number: Annotated[
+        str,
+        Field(
+            description=(
+                "Provision identifier: article number (e.g. '50', '75a'), "
+                "annex Roman numeral (e.g. 'III'), or recital number (e.g. '7')."
+            )
+        ),
+    ],
     document_version: str | None = None,
 ) -> ProvisionDocument:
     """Fetch a single EU AI Act provision by type and number."""
@@ -164,6 +173,10 @@ async def get_provision(
                 src_url=act.src_url,
             ),
         )
+
+
+async def classify_ai_risk(ctx: Context, use_case: str) -> None:
+    pass
 
 
 def build_search_tool(catalog: CorpusCatalog) -> Tool:
