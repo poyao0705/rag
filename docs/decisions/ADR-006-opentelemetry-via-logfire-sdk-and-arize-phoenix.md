@@ -1,41 +1,38 @@
-# ADR-006: OpenTelemetry Tracing via Logfire SDK Exporting to Local Arize Phoenix
+# ADR-006: Vendor-Neutral OpenTelemetry Tracing via Logfire SDK and Local Arize Phoenix
 
 ## Context and Problem Statement
 
-Debugging an agentic RAG pipeline requires inspecting full multi-step traces: FastAPI requests, `invoke_agent` runs, `chat` model calls (`gen_ai.input.messages`, `gen_ai.output.messages`, token usage), MCP tool calls (`execute_tool`), and raw HTTP requests to OpenAI. We want local, persistent trace storage across restarts without vendor lock-in or tying application code to a single observability platform.
+Debugging an agentic RAG pipeline requires inspecting full multi-step traces across FastAPI requests, agent runs, LLM calls, MCP tool invocations, and outbound HTTP requests. We want persistent local trace storage with an LLM-aware UI without vendor lock-in or tying application code to a single observability platform.
 
-How should we instrument the Python backend and store/view traces locally?
+How should we instrument the application and collect traces locally?
 
 ## Considered Options
 
-- **Logfire Python SDK (`send_to_logfire=False`) exporting standard OTLP HTTP to self-hosted Arize Phoenix** — Configure OpenTelemetry via `logfire.configure(send_to_logfire=False)`, `logfire.instrument_pydantic_ai()`, and `logfire.instrument_httpx(capture_all=settings.otel_capture_http_bodies)` (default `True`, configurable via `OTEL_CAPTURE_HTTP_BODIES`) exporting to Phoenix (`http://localhost:6006/v1/traces`) with a persistent Docker volume in `compose.override.yaml`.
-- **`otel-tui` (terminal OTLP viewer)** — Lightweight terminal UI listening on `:4318` for live trace inspection.
-- **Hosted Pydantic Logfire Cloud** — Send telemetry to `logfire.pydantic.dev` using a Logfire write token.
-- **`arize-phoenix-otel` (`phoenix.otel.register`) + manual OpenTelemetry setup** — Replace the `logfire` SDK with Phoenix-specific registration and OpenInference instrumentors.
+- **Logfire Python SDK (`send_to_logfire=False`) exporting standard OTLP HTTP to self-hosted Arize Phoenix** — Use `logfire` purely as an OpenTelemetry configurator and Pydantic AI / HTTPX auto-instrumentor exporting standard OTLP traces to a local Phoenix container.
+- **`otel-tui` (terminal OTLP viewer)** — Lightweight, in-memory terminal viewer for live trace inspection.
+- **Hosted Pydantic Logfire Cloud** — Send telemetry directly to a managed Logfire backend.
+- **`arize-phoenix-otel` + manual OpenTelemetry setup** — Use Phoenix-specific registration and OpenInference instrumentors instead of `logfire`.
 
 ## Decision Outcome
 
-Chosen option: **"Logfire Python SDK (`send_to_logfire=False`) exporting standard OTLP HTTP to self-hosted Arize Phoenix"**, because it uses standard OpenTelemetry GenAI semantic conventions (`version=5`), persists traces locally across restarts with an LLM-aware UI, and allows swapping backends purely via `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Chosen option: **"Logfire Python SDK (`send_to_logfire=False`) exporting standard OTLP HTTP to self-hosted Arize Phoenix"**, because it emits standard OpenTelemetry GenAI semantic conventions with minimal boilerplate, persists traces locally in an LLM-native UI, and keeps the observability backend swappable purely via `OTEL_EXPORTER_OTLP_ENDPOINT`.
 
 ### Rationale
 
-- **Open-standard transport, zero lock-in:** `logfire.configure(send_to_logfire=False)` acts purely as an OpenTelemetry SDK configurator + auto-instrumentor. When `OTEL_EXPORTER_OTLP_ENDPOINT` (defaulting to `http://localhost:6006`) is exported to `os.environ` in `api/core/config.py` (since `pydantic-settings` does not populate `os.environ`), Logfire attaches a standard `OTLPSpanExporter` sending OTLP Protobuf over HTTP to `/v1/traces`.
-- **Persistence & LLM-native UI:** Unlike `otel-tui` (in-memory only, lost on exit, displays `gen_ai.*` messages as raw JSON), Arize Phoenix persists traces in a Docker volume (`phoenix_data:/phoenix`) and renders prompts, completions, latency, and tool calls cleanly.
-- **Minimal dependencies & dual compatibility:** Reuses `pydantic-ai-slim[logfire]` already installed in `api/pyproject.toml` without adding `arize-phoenix-otel`, and switching to Logfire Cloud, Jaeger, or `otel-tui` later requires only changing environment variables.
-- **Local dev ergonomics:** `compose.override.yaml` binds Phoenix strictly to `127.0.0.1:6006` with `PHOENIX_ENABLE_AUTH: "false"` so local OTLP export and UI access need no auth tokens (while `compose.yaml` stays minimal).
+- **Zero vendor lock-in:** With `send_to_logfire=False`, `logfire` configures standard OpenTelemetry OTLP export and Pydantic AI GenAI instrumentation without requiring a Logfire Cloud account; switching to Logfire Cloud, Jaeger, or another OTLP collector requires only environment configuration.
+- **Persistence & LLM-native inspection:** Unlike ephemeral terminal viewers (`otel-tui`), self-hosted Arize Phoenix persists traces across restarts and renders prompts, completions, token usage, and tool calls natively.
+- **Lean dependency footprint:** Avoids adding Phoenix-specific SDK dependencies (`arize-phoenix-otel`) to application code by relying solely on OTLP + `logfire`.
 
 ### Consequences
 
-- Good, because full agent, model, MCP, and HTTPX traces persist locally across app and container restarts.
-- Good, because the application stays backend-agnostic (standard OTLP + OTel GenAI semantic conventions).
-- Good, because `logfire.configure()` + `instrument_pydantic_ai()` captures prompts/completions/tool args automatically with minimal boilerplate.
-- Bad, because `api/core/config.py` must explicitly copy `settings.otel_exporter_otlp_endpoint` into `os.environ` before `logfire.configure()`, and `.env` changes require restarting `fastapi dev` to take effect.
-- Bad, because Phoenix adds a local container footprint compared to terminal-only `otel-tui`, and `logfire` scrubbing is enabled by default unless turned off locally.
+- Good, because full agent, model, MCP, and HTTP traces persist locally across app and container restarts.
+- Good, because application code remains backend-agnostic (standard OTLP + OTel GenAI conventions).
+- Bad, because `rag_core.config` must export `OTEL_EXPORTER_OTLP_ENDPOINT` into `os.environ` before `logfire.configure()` runs (since `pydantic-settings` does not populate `os.environ` automatically).
+- Bad, because running Phoenix adds a local Docker container compared to terminal-only viewers.
 
 ### Revisit Triggers
 
 Re-evaluate this design if:
 
-- Production deployment requires a managed observability platform (enable `send_to_logfire="if-token-present"` or point `OTEL_EXPORTER_OTLP_ENDPOINT` at the production collector with auth headers).
-- Large MCP tool schemas inflate trace payloads (configure `Agent.instrument_all(InstrumentationSettings(include_model_request_parameters=False))`).
-- Sensitive user data must be excluded from production telemetry (set `InstrumentationSettings(include_content=False)` and keep scrubbing enabled).
+- Production deployment adopts a managed observability platform (point `OTEL_EXPORTER_OTLP_ENDPOINT` at the production collector or enable Logfire Cloud export).
+- Sensitive user prompts or large MCP tool schemas must be excluded from production traces (disable prompt/parameter capture in Pydantic AI instrumentation settings and enforce scrubbing).

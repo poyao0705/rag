@@ -1,40 +1,38 @@
-# ADR-005: Inline Provision-ID Citations with In-Loop Verification and Tool Tracing
+# ADR-005: Inline Provision-ID Citations with In-Loop Verification
 
 ## Context and Problem Statement
 
-Every factual claim in the assistant's response must cite an exact EU AI Act provision and document version, and every cited provision must be verified to exist in the context retrieved for that conversation. At the same time, the chat endpoint streams responses to a web UI via `VercelAIAdapter`, needs clickable citations even when a source is rendered in an in-app panel rather than an external link, and must log structured latency/status traces for every MCP tool invocation.
+Every factual claim in the assistant's response must cite an exact EU AI Act provision and document version, and every cited provision must be verified to exist in the context retrieved for that conversation. At the same time, the chat endpoint streams responses to a web UI via `VercelAIAdapter` and needs clickable citations that map deterministically to structured provision metadata without relying on fragile prose parsing or expensive per-turn LLM judges.
 
-How should citations be represented, mapped to UI components, and verified without relying on fragile prose parsing or expensive per-turn LLM judges?
+How should citations be represented across the MCP/API/UI boundary and verified during generation?
 
 ## Considered Options
 
-- **Inline `[cite:<provision_id>]` markers + `process_tool_call` capture + `@agent.output_validator` (`ModelRetry`)** — Tools return structured `Citation` objects keyed by `provisions.id`; the LLM cites `[cite:<provision_id>]`; `process_mcp_tool_call` records retrieved citations and `ToolTrace` metrics into per-request `AgentDeps`; `@agent.output_validator` rejects unretrieved IDs inside the agent loop.
+- **Inline `[cite:<provision_id>]` markers + tool-call citation capture + `@agent.output_validator` (`ModelRetry`)** — Tools return structured `Citation` objects keyed by `provisions.id`; the LLM cites `[cite:<provision_id>]`; the tool-call hook records retrieved citations into per-request deps; `@agent.output_validator` rejects unretrieved or malformed tags inside the agent loop.
 - **Free-form legal prose parsing** — Let the LLM write arbitrary text like "Article 5(1) consolidated" and regex-parse it back to database rows.
 - **Structured JSON-only `output_type` without text streaming** — Force non-streaming JSON responses `{answer, cited_provision_ids}` on the chat endpoint.
 - **LLM-as-a-judge verification on every live turn** — Run a second LLM call per chat message to verify citations.
 
 ## Decision Outcome
 
-Chosen option: **"Inline `[cite:<provision_id>]` markers + `process_tool_call` capture + `@agent.output_validator` (`ModelRetry`)"**, because it makes citation verification deterministic and near-zero cost inside the agent loop, supports multi-turn history, enables streaming clickable UI pills, and unifies citation tracking with structured MCP tool tracing.
+Chosen option: **"Inline `[cite:<provision_id>]` markers + tool-call citation capture + `@agent.output_validator` (`ModelRetry`)"**, because it makes citation verification deterministic and near-zero cost inside the agent loop, works across multi-turn conversations, and streams UI-ready citation metadata without letting the LLM fabricate URLs or titles.
 
 ### Rationale
 
-- **Provision-level identity (`provision_id`, not `chunk_id`):** Legal citations identify a provision (and its `document_version`), not an internal chunk index. Keeping `chunk_id` on `RetrievedChunk` and `provision_id` on `Citation` ensures `search_ai_act` and `get_provision` share one `Citation` schema and deduplicate multiple chunks from the same article automatically.
-- **In-loop self-correction (Agentic RAG):** `@agent.output_validator` (`verify_citations` in `api/agents/agent.py`) matches all `[cite:...]` tags (`r"\[cite:([^\]]*)\]"`) and verifies every tag matches an exact integer `provision_id` in `valid_ids` (combining current-turn `deps.retrieved_citations` and prior-turn `ToolReturnPart` history in `ctx.messages`), rejecting unretrieved, empty, or malformed tags (e.g. `[cite:art_5]`, `[cite:42, 99]`, `[cite:]`). On invalid tags, raising `ModelRetry` keeps recovery inside the agent loop, bounded by env-configurable `UsageLimits(tool_calls_limit=settings.agent_tool_calls_limit)` (default `8`) and bounded OpenAI client timeout/retries (`AGENT_OPENAI_TIMEOUT`, `AGENT_OPENAI_MAX_RETRIES`).
-- **Single interception point for tracing + citations:** `MCPToolset(..., process_tool_call=process_mcp_tool_call, tool_error_behavior="retry", max_retries=settings.mcp_max_retries)` (default `2`) records `ToolTrace(tool_name, args, status, latency_ms, output_summary)` and logs via `structlog` alongside capturing every returned `Citation`.
-- **UI-ready mapping without LLM URL hallucination:** `VercelAIAdapter` streams tool outputs (`tool-output-available`) containing ground-truth `Citation` metadata and text (`[cite:312]`). The frontend maps `provision_id -> Citation` in O(1) to render clickable pills that open an in-app side panel (and strips any unretrieved ID).
+- **Provision-level identity (`provision_id`, not `chunk_id`):** Legal citations identify a provision and its `document_version`, not an internal chunk index. Keying citations by `provision_id` lets `search_ai_act` and `get_provision` share one `Citation` contract and deduplicate multiple chunks from the same article automatically.
+- **Deterministic in-loop self-correction (Agentic RAG):** Validating `[cite:<id>]` markers against retrieved IDs (combining current-turn tool results and prior-turn `ToolReturnPart` history) catches hallucinated or malformed citations immediately and uses `ModelRetry` to let the model self-correct within bounded usage limits.
+- **UI-ready mapping without URL hallucination:** `VercelAIAdapter` streams ground-truth `Citation` payloads alongside text deltas. The frontend maps `provision_id -> Citation` in O(1) to render clickable citation pills (and strips any unretrieved ID).
 
 ### Consequences
 
-- Good, because citation verification runs in microseconds at $0 cost and prevents the model from fabricating URLs, titles, or unretrieved article IDs.
-- Good, because follow-up turns citing provisions retrieved earlier in the same conversation pass verification automatically via `ctx.messages`.
-- Good, because every MCP tool call (including failures) produces structured latency and status traces in `AgentDeps.traces` and `structlog`.
-- Bad, because under `VercelAIAdapter` raw text streaming, text deltas flush to the client before `@agent.output_validator` runs; if a `ModelRetry` occurs on a streamed turn, a correction step follows, so the frontend must still ignore/strip any `[cite:<id>]` absent from streamed tool outputs.
-- Bad, because deterministic ID checking proves a cited provision was retrieved, not that the passage semantically entails the claim (faithfulness still belongs in offline evaluation).
+- Good, because citation grounding checks run deterministically at zero extra LLM cost and prevent fabricated URLs, titles, or unretrieved article IDs.
+- Good, because multi-turn follow-up questions citing provisions from earlier turns pass verification automatically via conversation history.
+- Bad, because raw text streaming flushes tokens before `@agent.output_validator` runs; if a `ModelRetry` occurs on a streamed turn, a correction pass follows and the frontend must ignore any `[cite:<id>]` absent from streamed tool outputs.
+- Bad, because ID checking proves a cited provision was retrieved, not that its text semantically entails the claim (faithfulness still belongs in offline evaluation).
 
 ### Revisit Triggers
 
 Re-evaluate this design if:
 
-- Streaming UX cannot tolerate a retry step after an invalid streamed citation (switch to buffering `[cite:...]` tokens at the stream boundary or use a non-streaming structured `RagAnswer` endpoint).
-- Claim-level entailment checks become required online (add asynchronous background LLM-judge sampling on traces).
+- Streaming UX cannot tolerate a retry step after an invalid streamed citation (buffer `[cite:...]` tokens at the stream boundary or move to a structured non-streaming response).
+- Online claim-level faithfulness verification becomes required (add asynchronous LLM-judge evaluation on sampled traces).
