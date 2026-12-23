@@ -65,34 +65,19 @@ class AgentDeps:
 
 def extract_citations(payload: object) -> list[Citation]:
     if isinstance(payload, ToolReturn):
-        payload = payload.return_value
-
-    items: list[object]
+        return extract_citations(payload.return_value)
     if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict):
-        result_val = payload.get("result")
-        items = result_val if isinstance(result_val, list) else [payload]
-    else:
+        return [c for item in payload for c in extract_citations(item)]
+    if not isinstance(payload, dict):
         return []
 
-    citations: list[Citation] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        raw_entries: list[object] = []
-        singular = item.get("citation")
-        if singular is not None:
-            raw_entries.append(singular)
-        plural = item.get("citations")
-        if isinstance(plural, list):
-            raw_entries.extend(plural)
-        for raw in raw_entries:
-            if isinstance(raw, Citation):
-                citations.append(raw)
-            elif isinstance(raw, dict):
+    citations = extract_citations(payload.get("result"))
+    for key in ("citation", "citations"):
+        raw = payload.get(key)
+        for entry in raw if isinstance(raw, list) else (raw,):
+            if isinstance(entry, Citation | dict):
                 try:
-                    citations.append(Citation.model_validate(raw))
+                    citations.append(Citation.model_validate(entry))
                 except ValidationError as exc:
                     logger.debug("invalid_citation_payload", error=str(exc))
     return citations
