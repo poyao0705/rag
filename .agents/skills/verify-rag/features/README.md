@@ -1,11 +1,11 @@
 # EU AI Act RAG verification map
 
-This directory is the maintained source for verifying the user-facing behavior of the EU AI Act Regulatory RAG & Agent stack (`FastAPI`, `FastMCP`, and `scripts.ingest`). Read this index before driving the stack, then use the matching feature file as the verification recipe.
+This directory is the maintained source for verifying the user-facing behavior of the EU AI Act Regulatory RAG & Agent stack (`FastAPI`, `FastMCP`, and `ingest.ingest`). Read this index before driving the stack, then use the matching feature file as the verification recipe.
 
 ## Baseline preconditions
 
 - `paradedb-rag` is running on `127.0.0.1:5432` (`docker compose up -d paradedb`) with Alembic migrations at head and both `consolidated` and `original` EUR-Lex acts ingested.
-- `.env` defines valid `POSTGRES_*` credentials and a working `OPENAI_API_KEY` (required by `search_ai_act` query embeddings, `POST /api/chats` responses, and `scripts.ingest`).
+- `.env` defines valid `POSTGRES_*` credentials and a working `OPENAI_API_KEY` (required by `search_ai_act` query embeddings, `POST /api/chats` responses, and `ingest.ingest`).
 - Pick a unique `RUN_ID` (for example `export RUN_ID="verify-$(date +%s)"`) and start an isolated stack with `.agents/skills/verify-rag/scripts/control_rag.py launch --run-id "$RUN_ID"`.
 - Run `.agents/skills/verify-rag/scripts/control_rag.py doctor --run-id "$RUN_ID"` and require `"ok": true` before driving any feature.
 - Never drive an instance that was not started by the current verification run.
@@ -43,4 +43,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [EU AI Act hybrid search](./hybrid-search.md) covers `search_ai_act` schema discovery, effective-corpus hybrid search, version/section/chapter filtering, and invalid-filter errors.
 - [Exact provision lookup](./exact-provision.md) covers `get_provision` identifier normalization for articles and annexes, automatic recital routing to `original`, cross-version hints, and invalid-identifier errors.
 - [Streaming regulatory chat](./regulatory-chat.md) covers `POST /api/chats` Vercel AI SDK v7 SSE streaming, database-verified `[cite:<provision_id>]` inline citations, specific provision questions, and out-of-scope refusals.
-- [Idempotent corpus ingestion](./corpus-ingestion.md) covers `python -m scripts.ingest` unchanged-document skipping and read-only ParadeDB corpus verification.
+- [Idempotent corpus ingestion](./corpus-ingestion.md) covers `python -m ingest.ingest` unchanged-document skipping and read-only ParadeDB corpus verification.
