@@ -1452,12 +1452,14 @@ version = "0.1.0"
 source = { editable = "services/mcp-server" }
 dependencies = [
     { name = "fastmcp" },
+    { name = "pydantic-ai" },
     { name = "rag-core", extra = ["db"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastmcp", specifier = ">=4.2.5" },
+    { name = "pydantic-ai", specifier = ">=2.78.0" },
     { name = "rag-core", extras = ["db"], editable = "packages/rag-core" },
 ]
 
