@@ -32,11 +32,11 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - name: Sync dependencies
-        run: uv --directory api sync --frozen
+        run: uv sync --frozen
       - name: Run database migrations
         env:
           ENV_ID: testing
-        run: uv --directory api run alembic upgrade head
+        run: uv --directory jobs/ingest run alembic upgrade head
       - name: Run canonical QA checks
         env:
           ENV_ID: testing

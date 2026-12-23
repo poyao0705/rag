@@ -25,10 +25,10 @@ id: poteto-no-direct-env-access
 language: Python
 severity: error
 message: >-
-  Direct environment reads are banned outside core/config.py. Add a typed
+  Direct environment reads are banned outside rag_core/config.py. Add a typed
   field to Settings and import settings instead.
 ignores:
-  - "**/core/config.py"
+  - "**/rag_core/config.py"
   - "**/tests/**"
 rule:
   any:
@@ -44,7 +44,7 @@ message: >-
   the event loop. Make the caller async and await the coroutine instead.
 ignores:
   - "**/alembic/**"
-  - "**/scripts/**"
+  - "**/jobs/ingest/**"
   - "**/tests/**"
 rule:
   pattern: asyncio.run($$$)

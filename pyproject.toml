@@ -1,0 +1,101 @@
+[project]
+name = "rag-workspace"
+version = "0.1.0"
+requires-python = ">=3.15"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*", "services/*", "jobs/*"]
+
+[dependency-groups]
+dev = [
+  "hypothesis>=6.177.1",
+  "ingest",
+  "mcp-server",
+  "mypy>=2.5.0",
+  "pre-commit>=4.7.0",
+  "pytest>=9.2.0",
+  "rag-core[db]",
+  "ruff>=0.17.8",
+  "tach>=0.35.3",
+  "web-api",
+]
+
+[tool.uv.sources]
+rag-core = { workspace = true }
+web-api = { workspace = true }
+mcp-server = { workspace = true }
+ingest = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py315"
+src = [
+  "packages/rag-core/src",
+  "services/web-api/src",
+  "services/mcp-server/src",
+  "jobs/ingest/src",
+]
+exclude = ["jobs/ingest/alembic/versions"]
+
+[tool.ruff.lint]
+select = [
+  "E", "F", "I", "UP", "B",
+  "ASYNC",
+  "BLE001",
+  "TRY",
+  "S110", "S112",
+  "PGH003", "PGH004",
+  "ERA001",
+  "RUF006", "RUF100",
+  "TID251",
+  "FAST",
+  "T20",
+  "DTZ",
+  "PLW0603",
+]
+ignore = ["E501", "TRY003"]
+
+[tool.ruff.lint.per-file-ignores]
+"jobs/ingest/alembic/env.py" = ["F401"]
+"jobs/ingest/src/**" = ["T20"]
+"tests/**" = ["TID251", "T20"]
+
+[tool.ruff.lint.flake8-bandit]
+check-typed-exception = true
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Any".msg = "typing.Any disables type checking. Model the data shape with a dataclass, TypedDict, Protocol, or union."
+"typing.cast".msg = "typing.cast hides type mismatches. Narrow with isinstance() or a TypeGuard."
+"importlib.import_module".msg = "Dynamic imports are banned."
+"time.sleep".msg = "Raw time.sleep() is banned. Wait on an event, queue, or bounded timeout instead."
+"asyncio.sleep".msg = "Raw asyncio.sleep() is banned. Wait on an asyncio.Event, Queue, or wait_for() instead."
+
+[tool.mypy]
+python_version = "3.15"
+strict = true
+explicit_package_bases = true
+mypy_path = [
+  "packages/rag-core/src",
+  "services/web-api/src",
+  "services/mcp-server/src",
+  "jobs/ingest/src",
+]
+warn_unused_ignores = true
+enable_error_code = ["ignore-without-code"]
+plugins = ["pydantic.mypy"]
+exclude = ["alembic/versions/"]
+
+[[tool.mypy.overrides]]
+module = ["paradedb", "paradedb.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["asgi_correlation_id.*", "langchain_text_splitters.*"]
+ignore_missing_imports = true

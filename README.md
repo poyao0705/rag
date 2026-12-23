@@ -1,6 +1,13 @@
 # EU AI Act Regulatory RAG & Agent API
 
-Hybrid BM25 + pgvector RAG and streaming citation-verified agent over the EU AI Act (`original` and `consolidated` EUR-Lex texts), built with ParadeDB, FastMCP, PydanticAI, and FastAPI.
+Hybrid BM25 + pgvector RAG and streaming citation-verified agent over the EU AI Act (`original` and `consolidated` EUR-Lex texts), built with ParadeDB, FastMCP, PydanticAI, and FastAPI in a `uv` workspace.
+
+## Workspace Layout
+
+- [`packages/rag-core`](packages/rag-core): shared config, logging, schemas (`rag-core`), and DB/retrieval layer (`rag-core[db]`).
+- [`services/web-api`](services/web-api): FastAPI + PydanticAI agent (depends on `rag-core` only—no ParadeDB/SQLAlchemy dependencies).
+- [`services/mcp-server`](services/mcp-server): standalone FastMCP server over Streamable HTTP (depends on `rag-core[db]`).
+- [`jobs/ingest`](jobs/ingest): Alembic migrations and EUR-Lex corpus ingestion job (depends on `rag-core[db]`).
 
 ## Quick Start
 
@@ -16,23 +23,31 @@ Hybrid BM25 + pgvector RAG and streaming citation-verified agent over the EU AI 
 2. **Install dependencies, run migrations, and ingest the EU AI Act:**
 
    ```bash
-   uv --directory api sync
-   uv --directory api run alembic upgrade head
-   uv --directory api run python -m scripts.ingest
+   uv sync
+   uv --directory jobs/ingest run alembic upgrade head
+   uv run python -m ingest.ingest
    ```
 
 3. **Run the servers locally (two terminals):**
 
    ```bash
-   uv --directory api run python -m mcp_server.server
+   uv run python -m mcp_server.server
    ```
 
    ```bash
-   uv --directory api run fastapi dev
+   uv run uvicorn web_api.main:app --reload
    ```
 
    - FastMCP Streamable HTTP endpoint: `http://127.0.0.1:8001/mcp`
    - FastAPI HTTP & SSE server: `http://127.0.0.1:8000` (`GET /health`, `POST /api/chats`)
+
+4. **Per-service production installs (e.g. separate Docker images):**
+
+   ```bash
+   uv sync --frozen --no-dev --package web-api
+   uv sync --frozen --no-dev --package mcp-server
+   uv sync --frozen --no-dev --package ingest
+   ```
 
 ## Verification & Guardrails
 

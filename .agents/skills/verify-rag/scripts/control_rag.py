@@ -23,8 +23,12 @@ EXPECTED_MCP_TOOLS = ("get_provision", "search_ai_act")
 
 SCRIPT_PATH = Path(__file__).resolve()
 REPO_ROOT = SCRIPT_PATH.parents[4]
-API_DIR = REPO_ROOT / "api"
-VENV_PYTHON = API_DIR / ".venv" / "bin" / "python"
+SOURCE_DIRS = (
+    REPO_ROOT / "packages",
+    REPO_ROOT / "services",
+    REPO_ROOT / "jobs",
+)
+VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
 POLL_EVENT = threading.Event()
 
 
@@ -183,8 +187,7 @@ def remove_tree(path: Path) -> None:
 def require_venv_python() -> Path:
     if not VENV_PYTHON.is_file():
         raise HarnessError(
-            f"Missing Python environment at {VENV_PYTHON}. "
-            "Run `uv --directory api sync` first."
+            f"Missing Python environment at {VENV_PYTHON}. Run `uv sync` first."
         )
     return VENV_PYTHON
 
@@ -205,7 +208,9 @@ def compute_code_fingerprint() -> str:
     digest = hashlib.sha256()
     py_files = sorted(
         p
-        for p in API_DIR.rglob("*.py")
+        for src_dir in SOURCE_DIRS
+        if src_dir.is_dir()
+        for p in src_dir.rglob("*.py")
         if ".venv" not in p.parts
         and "__pycache__" not in p.parts
         and "tests" not in p.parts
@@ -363,7 +368,7 @@ def run_api_helper(code: str, payload: dict[str, object]) -> dict[str, object]:
         input=json.dumps(payload),
         capture_output=True,
         text=True,
-        cwd=str(API_DIR),
+        cwd=str(REPO_ROOT),
         check=False,
     )
     if res.returncode != 0:
@@ -378,14 +383,14 @@ DB_INSPECT_SNIPPET = """
 import asyncio, json, sys
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
-from core.config import settings
-from core.db import create_db_engine
+from rag_core.config import settings
+from rag_core.db import create_db_engine
 
 req = json.loads(sys.stdin.read())
 cite_ids = [int(x) for x in req.get("cite_ids", [])]
 
 async def main() -> dict[str, object]:
-    heads = list(ScriptDirectory("alembic").get_heads())
+    heads = list(ScriptDirectory("jobs/ingest/alembic").get_heads())
     engine = create_db_engine()
     try:
         async with engine.connect() as conn:
@@ -611,7 +616,7 @@ def spawn_mcp_process(mcp_port: int, log_path: Path) -> subprocess.Popen[bytes]:
                 "--path",
                 "/mcp",
             ],
-            cwd=str(API_DIR),
+            cwd=str(REPO_ROOT),
             env={**os.environ},
             stdout=log_handle,
             stderr=subprocess.STDOUT,
@@ -637,13 +642,13 @@ def spawn_api_process(
                 str(python_bin),
                 "-m",
                 "uvicorn",
-                "main:app",
+                "web_api.main:app",
                 "--host",
                 "127.0.0.1",
                 "--port",
                 str(api_port),
             ],
-            cwd=str(API_DIR),
+            cwd=str(REPO_ROOT),
             env={**os.environ, "MCP_SERVER_URL": mcp_url},
             stdout=log_handle,
             stderr=subprocess.STDOUT,
@@ -751,7 +756,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
         raise HarnessError(
             f"Database migrations are not at head "
             f"(current={snapshot.alembic_versions}, heads={snapshot.alembic_heads}). "
-            "Run `uv --directory api run alembic upgrade head`."
+            "Run `uv --directory jobs/ingest run alembic upgrade head`."
         )
     if not bool(args.allow_empty_corpus):
         act_versions = sorted(str(a.get("version", "")) for a in snapshot.acts)
@@ -759,7 +764,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
             raise HarnessError(
                 f"Corpus is incomplete (acts={act_versions}, "
                 f"chunks={snapshot.chunk_count}). "
-                "Seed it with `uv --directory api run python -m scripts.ingest`."
+                "Seed it with `uv run python -m ingest.ingest`."
             )
 
     sdir = scratch_dir_for(run_id)

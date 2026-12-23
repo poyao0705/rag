@@ -1,0 +1,84 @@
+source_roots = [
+  "packages/rag-core/src",
+  "services/web-api/src",
+  "services/mcp-server/src",
+  "jobs/ingest/src",
+]
+root_module = "forbid"
+forbid_circular_dependencies = true
+exclude = [
+  "**/__pycache__",
+  "**/.venv",
+  "jobs/ingest/alembic",
+  "tests",
+]
+
+[[modules]]
+path = "rag_core.config"
+depends_on = []
+
+[[modules]]
+path = "rag_core.logging"
+depends_on = ["rag_core.config"]
+
+[[modules]]
+path = "rag_core.db"
+depends_on = ["rag_core.config"]
+
+[[modules]]
+path = "rag_core.embeddings"
+depends_on = ["rag_core.config"]
+
+[[modules]]
+path = "rag_core.documents.schemas"
+depends_on = []
+
+[[modules]]
+path = "rag_core.documents.models"
+depends_on = ["rag_core.embeddings"]
+
+[[modules]]
+path = "rag_core.documents.retrieval"
+depends_on = ["rag_core.documents.models", "rag_core.documents.schemas"]
+
+[[modules]]
+path = "web_api.agents"
+depends_on = ["rag_core.config", "rag_core.documents.schemas"]
+
+[[modules]]
+path = "web_api.deps"
+depends_on = ["web_api.agents"]
+
+[[modules]]
+path = "web_api.lifespan"
+depends_on = ["rag_core.config", "rag_core.logging", "web_api.agents"]
+
+[[modules]]
+path = "web_api.routers"
+depends_on = ["web_api.agents", "web_api.deps"]
+
+[[modules]]
+path = "web_api.main"
+depends_on = ["rag_core.config", "web_api.deps", "web_api.lifespan", "web_api.routers"]
+
+[[modules]]
+path = "mcp_server"
+depends_on = [
+  "rag_core.config",
+  "rag_core.db",
+  "rag_core.documents.models",
+  "rag_core.documents.retrieval",
+  "rag_core.documents.schemas",
+  "rag_core.embeddings",
+]
+
+[[modules]]
+path = "ingest"
+depends_on = [
+  "rag_core.config",
+  "rag_core.db",
+  "rag_core.documents.models",
+  "rag_core.documents.schemas",
+  "rag_core.embeddings",
+  "rag_core.logging",
+]

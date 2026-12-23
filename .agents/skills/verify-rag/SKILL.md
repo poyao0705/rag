@@ -19,9 +19,9 @@ Run these once when starting from an empty database volume or fresh checkout:
 cp -n .env.example .env
 # Ensure OPENAI_API_KEY and POSTGRES_* are set in .env
 docker compose up -d paradedb
-uv --directory api sync
-uv --directory api run alembic upgrade head
-uv --directory api run python -m scripts.ingest
+uv sync
+uv --directory jobs/ingest run alembic upgrade head
+uv run python -m ingest.ingest
 ```
 
 `ready` means ParadeDB is healthy on `127.0.0.1:5432`, `alembic_version` is at head, `acts` holds both `consolidated` and `original`, and `chunks` is populated (`655` chunks across `439` provisions). A passing `pg_isready` container health check alone is not usable readiness.
@@ -57,8 +57,8 @@ Run `doctor` before driving any feature and immediately whenever a response look
 
 `doctor` is strictly read-only and exits `0` only when all of the following hold:
 
-- Recorded `git_head` and `code_fingerprint` (SHA-256 of non-test `api/**/*.py`) match the current checkout (no stale committed or uncommitted code running).
-- Both recorded `mcp_pid` and `api_pid` are alive and their `ps` command lines still own `mcp_server.server --port <mcp_port>` and `uvicorn main:app --port <api_port>`.
+- Recorded `git_head` and `code_fingerprint` (SHA-256 of non-test `packages/`, `services/`, `jobs/` `*.py`) match the current checkout (no stale committed or uncommitted code running).
+- Both recorded `mcp_pid` and `api_pid` are alive and their `ps` command lines still own `mcp_server.server --port <mcp_port>` and `uvicorn web_api.main:app --port <api_port>`.
 - ParadeDB is reachable, `alembic_version` equals the current Alembic head, `acts` contains `["consolidated", "original"]`, and `chunks` is non-empty.
 - FastMCP `list_tools()` exposes `["get_provision", "search_ai_act"]`.
 - FastAPI `GET /health` returns HTTP `200` with `mcp_ok: true`.
@@ -127,7 +127,7 @@ Use `.agents/skills/verify-rag/scripts/control_rag.py` with real routes, MCP too
 For corpus ingestion (`corpus-ingestion.md`), run the real CLI directly and pair its structured stdout/stderr transcript with `db-corpus`:
 
 ```bash
-uv --directory api run python -m scripts.ingest
+uv run python -m ingest.ingest
 ```
 
 ## Evidence
