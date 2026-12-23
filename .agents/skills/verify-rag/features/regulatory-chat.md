@@ -10,14 +10,14 @@ Streaming regulatory chat answers user questions about the EU AI Act over a Verc
 
 ## How to get to it (user POV)
 
-- Send `POST /api/chats` with `Content-Type: application/json` and a Vercel AI SDK v7 `submit-message` body containing `id`, `trigger`, and `messages` (`parts: [{"type": "text", "text": "..."}]`).
+- Send `POST /api/chats` with `Content-Type: application/json` and a Vercel AI SDK v7 `submit-message` body containing `id`, `trigger`, and `messages` (each message with `id`, `role`, and `parts: [{"type": "text", "text": "..."}]`).
 
 ## Driving it with control_rag.py
 
 Preconditions:
 
 - An isolated stack is running for `$RUN_ID` with `"ok": true` from `doctor`.
-- `OPENAI_API_KEY` in `.env` has access to both the configured chat model and `text-embedding-3-small`.
+- `OPENAI_API_KEY` in `.env` has access to both the configured chat model (`AGENT_MODEL`) and embedding model (`EMBEDDING_MODEL`, default `text-embedding-3-small`).
 
 - **Grounded regulatory Q&A.** Ask a substantive EU AI Act question requiring tool retrieval and citations. Run `.agents/skills/verify-rag/scripts/control_rag.py chat --run-id "$RUN_ID" --chat-id "chat-prohibited" --prompt "Which AI practices are prohibited by Article 5 of the EU AI Act?" --require-citations --include-raw-sse --artifact chat/article-5-qa.json`. Exit code is `0`, `status_code` is `200`, `content_type` contains `text/event-stream`, `saw_done` is `true`, `cite_tags` is non-empty, `malformed_cite_tags` and `unresolved_cite_ids` are both `[]`, and `verified_db_citations` maps every cited ID to a real row in ParadeDB (`art_5`).
 - **Recital lookup Q&A.** Ask specifically about Recital 7 so the assistant routes across the `original` recital text. Run `.agents/skills/verify-rag/scripts/control_rag.py chat --run-id "$RUN_ID" --chat-id "chat-recital-7" --prompt "What does Recital 7 of the EU AI Act say?" --require-citations --artifact chat/recital-7-qa.json`. Exit code is `0`, `saw_done` is `true`, and `verified_db_citations` contains the database `provision_id` for `eli_id: "rct_7"` (`document_version: "original"`).
@@ -28,4 +28,4 @@ Preconditions:
 
 - `POST /api/chats` speaks the Vercel AI SDK v7 UI message format (`messages[].parts: [{"type": "text", "text": "..."}]` plus `"trigger": "submit-message"`), not OpenAI's `messages[].content` chat-completions schema.
 - Streaming latency depends on live model + MCP tool round-trips (including any internal retry when the output validator rejects an unretrieved `[cite:...]` tag); wait for `data: [DONE]` rather than truncating on a short timeout.
-- If `OPENAI_API_KEY` lacks access to the configured model (`gpt-6-luna` in `api/agents/agent.py`), the SSE stream fails or emits an error event instead of `text-delta` chunks; report that model-entitlement precondition explicitly rather than swapping in `TestModel`.
+- If `OPENAI_API_KEY` lacks access to the configured model (`AGENT_MODEL`, default `gpt-6-luna` in `packages/rag-core/src/rag_core/config.py`, wired in `services/web-api/src/web_api/agents/agent.py`), the SSE stream fails or emits an error event instead of `text-delta` chunks; report that model-entitlement precondition explicitly rather than swapping in `TestModel`.

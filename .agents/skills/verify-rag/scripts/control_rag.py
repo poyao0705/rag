@@ -496,7 +496,7 @@ async def main() -> dict[str, object]:
                         {
                             "name": t.name,
                             "description": t.description,
-                            "inputSchema": t.inputSchema,
+                            "inputSchema": t.input_schema,
                         }
                         for t in tools
                     ],
@@ -834,7 +834,7 @@ def build_doctor_report(state: InstanceState) -> DoctorReport:
     fp_matches = not state.code_fingerprint or fp_now == state.code_fingerprint
     if not fp_matches:
         problems.append(
-            f"Stale working-tree code: instance started with api fingerprint "
+            f"Stale working-tree code: instance started with code fingerprint "
             f"{state.code_fingerprint}, current is {fp_now}. Relaunch."
         )
 

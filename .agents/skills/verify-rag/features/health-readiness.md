@@ -28,5 +28,5 @@ Preconditions:
 ## Gotchas
 
 - FastAPI enters a single persistent `MCPToolset` client session during ASGI startup (`lifespan`); once FastMCP drops, restarting FastMCP alone does not reconnect FastAPI's held session. Always run `restart-api` after `start-mcp` before reusing `$RUN_ID` for subsequent features.
-- The first `GET /health` probe after `stop-mcp` catches `MCPError("Connection closed")` and returns `503`. Once the FastMCP client's background session task finishes unwinding, subsequent probes raise `httpx2.ConnectError`, which currently escapes `api/main.py`'s `except httpx.HTTPError` handler and returns `500` until FastAPI restarts.
+- The first `GET /health` probe after `stop-mcp` catches `MCPError("Connection closed")` and returns `503`. Once the FastMCP client's background session task finishes unwinding, subsequent probes raise `httpx2.ConnectError`, which currently escapes `services/web-api/src/web_api/main.py`'s `except (httpx.HTTPError, MCPError, OSError, RuntimeError, TimeoutError)` handler and returns `500` until FastAPI restarts.
 - `GET /health` does not run a database query itself; a `200` proves FastAPI-to-FastMCP connectivity and tool registration, while `doctor` or `search` proves ParadeDB liveness.
