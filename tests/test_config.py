@@ -1,8 +1,9 @@
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
 from rag_core.config import Settings
 from rag_core.db import build_postgres_url
@@ -61,22 +62,27 @@ def test_setup_logging_applies_configured_log_level() -> None:
 
 def test_settings_allows_missing_postgres_credentials(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    isolated = tmp_path / "a" / "b"
+    isolated.mkdir(parents=True)
+    monkeypatch.chdir(isolated)
     for var in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
         monkeypatch.delenv(var, raising=False)
-    parsed = Settings(_env_file=None, openai_api_key=SecretStr("sk-test"))
+    parsed = Settings.model_validate({"openai_api_key": "sk-test"})
     assert parsed.postgres_user is None
     assert parsed.postgres_password is None
     assert parsed.postgres_db is None
 
 
 def test_build_postgres_url_requires_credentials() -> None:
-    cfg = Settings(
-        _env_file=None,
-        openai_api_key=SecretStr("sk-test"),
-        postgres_user=None,
-        postgres_password=None,
-        postgres_db=None,
+    cfg = Settings.model_validate(
+        {
+            "openai_api_key": "sk-test",
+            "postgres_user": None,
+            "postgres_password": None,
+            "postgres_db": None,
+        }
     )
     with pytest.raises(ValueError, match="POSTGRES_USER"):
         build_postgres_url(cfg)
