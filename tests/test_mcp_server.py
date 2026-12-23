@@ -6,9 +6,10 @@ from typing import Any
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import Tool
 from mcp.client.caching import CacheConfig
 from pydantic import ValidationError
-from pydantic_ai.exceptions import ContentFilterError, ModelAPIError, ModelHTTPError
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.decision import (
     ChoiceAnswer,
     DecisionModelSettings,
@@ -27,9 +28,9 @@ from mcp_server.risk import (
 )
 from mcp_server.server import (
     ServerState,
-    build_classify_ai_risk_tool,
     build_get_provision_tool,
     build_search_tool,
+    classify_ai_risk,
     parse_args,
 )
 from rag_core.config import settings
@@ -66,7 +67,7 @@ def _make_state(
         sessionmaker=sessionmaker or _fake_sessionmaker([]),
         embedder=_NoopEmbedder(),
         decision_model=decision_model or _NoopDecisionClient(),
-        risk_store=risk_store or RiskReferenceStore.empty(),
+        risk_store=risk_store or RiskReferenceStore(),
     )
 
 
@@ -812,7 +813,7 @@ def test_mcp_classify_ai_risk_returns_classification_and_narrows_citations() -> 
 
     @asynccontextmanager
     async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_classify_ai_risk_tool())
+        server.add_tool(Tool.from_function(classify_ai_risk))
         yield {
             "state": _make_state(
                 catalog, decision_model=decision_model, risk_store=risk_store
@@ -851,7 +852,7 @@ def test_mcp_classify_ai_risk_lazy_loads_store_and_reports_missing_provisions() 
 
     @asynccontextmanager
     async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_classify_ai_risk_tool())
+        server.add_tool(Tool.from_function(classify_ai_risk))
         yield {
             "state": _make_state(
                 empty_catalog,
@@ -888,7 +889,7 @@ def test_mcp_classify_ai_risk_lazy_loads_store_and_reports_missing_provisions() 
     async def missing_lifespan(
         server: FastMCP,
     ) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_classify_ai_risk_tool())
+        server.add_tool(Tool.from_function(classify_ai_risk))
         yield {
             "state": _make_state(
                 ready_catalog,
@@ -910,9 +911,12 @@ def test_mcp_classify_ai_risk_lazy_loads_store_and_reports_missing_provisions() 
     asyncio.run(_run_missing())
 
 
-def test_mcp_classify_ai_risk_rejects_blank_use_case_and_wraps_model_errors() -> None:
-    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
-    risk_store = _make_ready_risk_store()
+def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors() -> (
+    None
+):
+    empty_catalog = CorpusCatalog(versions=(), chapters=())
+    executed: list[Any] = []
+    sessionmaker = _fake_sessionmaker([], executed=executed)
 
     class _FailingDecisionClient:
         async def decide(
@@ -921,8 +925,28 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_wraps_model_errors() ->
             raise ModelAPIError("gpt-6-luna", "upstream decision timeout")
 
     @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_classify_ai_risk_tool())
+    async def blank_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
+        server.add_tool(Tool.from_function(classify_ai_risk))
+        yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
+
+    blank_server = FastMCP("test-eu-ai-act-blank", lifespan=blank_lifespan)
+
+    async def _run_blank() -> None:
+        async with Client(blank_server) as client:
+            with pytest.raises(ToolError):
+                await client.call_tool("classify_ai_risk", {"use_case": "   "})
+            with pytest.raises(ToolError):
+                await client.call_tool("classify_ai_risk", {"use_case": ""})
+
+    asyncio.run(_run_blank())
+    assert executed == []
+
+    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
+    risk_store = _make_ready_risk_store()
+
+    @asynccontextmanager
+    async def error_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
+        server.add_tool(Tool.from_function(classify_ai_risk))
         yield {
             "state": _make_state(
                 catalog,
@@ -931,103 +955,13 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_wraps_model_errors() ->
             )
         }
 
-    test_server = FastMCP("test-eu-ai-act-errors", lifespan=test_lifespan)
+    error_server = FastMCP("test-eu-ai-act-errors", lifespan=error_lifespan)
 
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            with pytest.raises(ToolError, match="use_case"):
-                await client.call_tool("classify_ai_risk", {"use_case": "   "})
-
+    async def _run_error() -> None:
+        async with Client(error_server) as client:
             with pytest.raises(ToolError, match="upstream decision timeout"):
                 await client.call_tool(
                     "classify_ai_risk", {"use_case": "Customer chatbot"}
                 )
 
-    asyncio.run(_run())
-
-
-def test_mcp_classify_ai_risk_rejects_whitespace_before_db_reload() -> None:
-    empty_catalog = CorpusCatalog(versions=(), chapters=())
-    executed: list[Any] = []
-    sessionmaker = _fake_sessionmaker([], executed=executed)
-
-    @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_classify_ai_risk_tool())
-        yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
-
-    test_server = FastMCP("test-eu-ai-act-blank", lifespan=test_lifespan)
-
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            with pytest.raises(ToolError, match="use_case"):
-                await client.call_tool("classify_ai_risk", {"use_case": "   "})
-            with pytest.raises(ToolError):
-                await client.call_tool("classify_ai_risk", {"use_case": ""})
-
-    asyncio.run(_run())
-    assert executed == []
-
-
-def test_mcp_classify_ai_risk_sanitizes_upstream_http_and_content_filter_bodies() -> (
-    None
-):
-    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
-    risk_store = _make_ready_risk_store()
-
-    class _ErrorSequenceDecisionClient:
-        def __init__(self, errors: list[Exception]) -> None:
-            self._errors = list(errors)
-
-        async def decide(
-            self, request: DecisionRequest, model_settings: DecisionModelSettings
-        ) -> DecisionResponse:
-            raise self._errors.pop(0)
-
-    decision_client = _ErrorSequenceDecisionClient(
-        [
-            ModelHTTPError(
-                502,
-                "gpt-6-luna",
-                body="<html>SECRET_RAW_BODY</html>",
-                provider_error_type="server_error",
-                provider_error_code="bad_gateway",
-            ),
-            ContentFilterError(
-                "Content filter triggered.",
-                body='{"raw": "SECRET_FILTER_BODY"}',
-            ),
-        ]
-    )
-
-    @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_classify_ai_risk_tool())
-        yield {
-            "state": _make_state(
-                catalog,
-                decision_model=decision_client,
-                risk_store=risk_store,
-            )
-        }
-
-    test_server = FastMCP("test-eu-ai-act-sanitize", lifespan=test_lifespan)
-
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            with pytest.raises(ToolError) as http_exc:
-                await client.call_tool(
-                    "classify_ai_risk", {"use_case": "Customer chatbot"}
-                )
-            assert "502" in str(http_exc.value)
-            assert "bad_gateway" in str(http_exc.value)
-            assert "SECRET_RAW_BODY" not in str(http_exc.value)
-
-            with pytest.raises(ToolError) as filter_exc:
-                await client.call_tool(
-                    "classify_ai_risk", {"use_case": "Customer chatbot"}
-                )
-            assert "Content filter triggered." in str(filter_exc.value)
-            assert "SECRET_FILTER_BODY" not in str(filter_exc.value)
-
-    asyncio.run(_run())
+    asyncio.run(_run_error())

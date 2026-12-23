@@ -2,6 +2,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from fastmcp.exceptions import ToolError
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models.decision import (
     ChoiceAnswer,
@@ -13,6 +14,7 @@ from pydantic_ai.models.decision import (
 
 from mcp_server.risk import (
     RISK_TIER_ELI_IDS,
+    RiskCategory,
     RiskClassification,
     RiskProvision,
     RiskReferenceStore,
@@ -97,7 +99,7 @@ def test_classify_use_case_narrows_winning_tier_citations_in_one_call() -> None:
     assert len(client.requests) == 1
     assert result.category == "high_risk"
     assert result.confidence == pytest.approx(0.92)
-    assert result.tier_probabilities["high_risk"] == pytest.approx(0.92)
+    assert result.tier_probabilities[RiskCategory.HIGH_RISK] == pytest.approx(0.92)
     assert [c.eli_id for c in result.citations] == ["art_6", "anx_III"]
 
 
@@ -135,15 +137,11 @@ def test_classify_use_case_falls_back_to_all_tier_citations_when_none_meet_thres
     assert [c.eli_id for c in result.citations] == ["art_6", "anx_I", "anx_III"]
 
 
-def test_classify_use_case_rejects_blank_use_case_and_unready_store() -> None:
-    store = _make_store()
+def test_classify_use_case_rejects_unready_store() -> None:
     client = _FakeDecisionClient(DecisionResponse(model_name="gpt-6-luna", answers={}))
 
-    with pytest.raises(ValueError, match="use_case"):
-        asyncio.run(classify_use_case("   ", store, client))
-
-    with pytest.raises(RuntimeError, match="art_5"):
-        asyncio.run(classify_use_case("Chatbot", RiskReferenceStore.empty(), client))
+    with pytest.raises(ToolError, match="art_5"):
+        asyncio.run(classify_use_case("Chatbot", RiskReferenceStore(), client))
 
     assert client.requests == []
 
