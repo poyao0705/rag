@@ -219,6 +219,19 @@ async def get_provision(
         )
 
 
+def _format_decision_error(exc: Exception) -> str:
+    if isinstance(exc, ModelHTTPError):
+        details = [f"status_code={exc.status_code}", f"model={exc.model_name}"]
+        if exc.provider_error_type:
+            details.append(f"type={exc.provider_error_type}")
+        if exc.provider_error_code:
+            details.append(f"code={exc.provider_error_code}")
+        return f"Decision model request failed ({', '.join(details)})."
+    if isinstance(exc, UnexpectedModelBehavior):
+        return exc.message
+    return str(exc)
+
+
 async def classify_ai_risk(
     ctx: Context,
     use_case: Annotated[
@@ -233,6 +246,8 @@ async def classify_ai_risk(
     ],
 ) -> RiskClassification:
     """Classify an AI use case into its EU AI Act risk tier."""
+    if not use_case.strip():
+        raise ToolError("use_case must be a non-empty description.")
     state = await ServerState.from_context(ctx)
     risk_store = await state.ensure_risk_store()
     try:
@@ -246,7 +261,7 @@ async def classify_ai_risk(
         ContentFilterError,
         UserError,
     ) as exc:
-        raise ToolError(str(exc)) from exc
+        raise ToolError(_format_decision_error(exc)) from exc
 
 
 def build_search_tool(catalog: CorpusCatalog) -> Tool:
