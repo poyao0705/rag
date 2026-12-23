@@ -8,11 +8,26 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.client.caching import CacheConfig
 from pydantic import ValidationError
+from pydantic_ai.exceptions import ModelAPIError
+from pydantic_ai.models.decision import (
+    ChoiceAnswer,
+    DecisionModelSettings,
+    DecisionRequest,
+    DecisionResponse,
+    NoulAnswer,
+)
 
 import mcp_server.server as server_module
 from mcp_server.catalog import CorpusCatalog
+from mcp_server.risk import (
+    RISK_TIER_ELI_IDS,
+    DecisionClient,
+    RiskProvision,
+    RiskReferenceStore,
+)
 from mcp_server.server import (
     ServerState,
+    build_classify_ai_risk_tool,
     build_get_provision_tool,
     build_search_tool,
     parse_args,
@@ -32,15 +47,26 @@ class _NoopEmbedder:
         return [0.0]
 
 
+class _NoopDecisionClient:
+    async def decide(
+        self, request: DecisionRequest, model_settings: DecisionModelSettings
+    ) -> DecisionResponse:
+        return DecisionResponse(model_name="gpt-6-luna", answers={})
+
+
 def _make_state(
     catalog: CorpusCatalog,
     *,
     sessionmaker: Any = None,
+    decision_model: DecisionClient | None = None,
+    risk_store: RiskReferenceStore | None = None,
 ) -> ServerState:
     return ServerState(
         catalog=catalog,
         sessionmaker=sessionmaker or _fake_sessionmaker([]),
         embedder=_NoopEmbedder(),
+        decision_model=decision_model or _NoopDecisionClient(),
+        risk_store=risk_store or RiskReferenceStore.empty(),
     )
 
 
@@ -681,3 +707,240 @@ def test_mcp_server_emits_configured_tool_list_cache_ttl() -> None:
     cache_hints = server_module.mcp._mcp_server.cache_hints
     assert cache_hints is not None
     assert cache_hints["tools/list"].ttl_ms == settings.mcp_tools_cache_ttl * 1000
+
+
+def _make_ready_risk_store() -> RiskReferenceStore:
+    provisions: list[RiskProvision] = []
+    pid = 100
+    for category, eli_ids in RISK_TIER_ELI_IDS.items():
+        for eli_id in eli_ids:
+            is_annex = eli_id.startswith("anx_")
+            provisions.append(
+                RiskProvision(
+                    eli_id=eli_id,
+                    risk_category=category,
+                    content=f"Statutory text for {eli_id}.",
+                    citation=Citation(
+                        provision_id=pid,
+                        document_version="consolidated",
+                        section_type="annex" if is_annex else "article",
+                        article_number=None
+                        if is_annex
+                        else eli_id.removeprefix("art_"),
+                        annex_number=eli_id.removeprefix("anx_") if is_annex else None,
+                        title=f"Title {eli_id}",
+                        src_url="https://eur-lex.europa.eu/ai-act",
+                    ),
+                )
+            )
+            pid += 1
+    return RiskReferenceStore(version="consolidated", provisions=tuple(provisions))
+
+
+def _make_risk_db_rows() -> list[tuple[Provision, Act]]:
+    act = Act(
+        id=1,
+        version="consolidated",
+        content_hash="abc",
+        src_url="https://eur-lex.europa.eu/ai-act",
+        celex_id="02024R1689",
+    )
+    rows: list[tuple[Provision, Act]] = []
+    pid = 100
+    for eli_ids in RISK_TIER_ELI_IDS.values():
+        for eli_id in eli_ids:
+            is_annex = eli_id.startswith("anx_")
+            rows.append(
+                (
+                    Provision(
+                        id=pid,
+                        act_id=1,
+                        eli_id=eli_id,
+                        section_type="annex" if is_annex else "article",
+                        article_number=None
+                        if is_annex
+                        else eli_id.removeprefix("art_"),
+                        annex_number=eli_id.removeprefix("anx_") if is_annex else None,
+                        title=f"Title {eli_id}",
+                        content=f"Statutory text for {eli_id}.",
+                    ),
+                    act,
+                )
+            )
+            pid += 1
+    return rows
+
+
+class _StaticDecisionClient:
+    def __init__(self, response: DecisionResponse) -> None:
+        self.response = response
+
+    async def decide(
+        self, request: DecisionRequest, model_settings: DecisionModelSettings
+    ) -> DecisionResponse:
+        return self.response
+
+
+def _high_risk_response() -> DecisionResponse:
+    return DecisionResponse(
+        model_name="gpt-6-luna",
+        answers={
+            "risk_category": ChoiceAnswer(
+                choice="high_risk",
+                confidence=0.91,
+                probabilities={
+                    "prohibited": 0.02,
+                    "high_risk": 0.91,
+                    "limited_risk": 0.05,
+                    "minimal_risk": 0.02,
+                },
+            ),
+            "provision:art_5": NoulAnswer(noul=0.05),
+            "provision:art_6": NoulAnswer(noul=0.90),
+            "provision:anx_I": NoulAnswer(noul=0.10),
+            "provision:anx_III": NoulAnswer(noul=0.95),
+            "provision:art_50": NoulAnswer(noul=0.08),
+            "provision:art_95": NoulAnswer(noul=0.01),
+        },
+    )
+
+
+def test_mcp_classify_ai_risk_returns_classification_and_narrows_citations() -> None:
+    catalog = CorpusCatalog(versions=("consolidated", "original"), chapters=())
+    risk_store = _make_ready_risk_store()
+    decision_model = _StaticDecisionClient(_high_risk_response())
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
+        server.add_tool(build_classify_ai_risk_tool())
+        yield {
+            "state": _make_state(
+                catalog, decision_model=decision_model, risk_store=risk_store
+            )
+        }
+
+    test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            result = await client.call_tool(
+                "classify_ai_risk",
+                {"use_case": "AI recruitment CV screening system."},
+            )
+            data = result.structured_content
+            assert data is not None
+            assert data["category"] == "high_risk"
+            assert data["confidence"] == pytest.approx(0.91)
+            assert data["tier_probabilities"]["high_risk"] == pytest.approx(0.91)
+            citations = data["citations"]
+            assert [c["provision_id"] for c in citations] == [101, 103]
+
+    asyncio.run(_run())
+
+
+def test_mcp_classify_ai_risk_lazy_loads_store_and_reports_missing_provisions() -> None:
+    empty_catalog = CorpusCatalog(versions=(), chapters=())
+    decision_model = _StaticDecisionClient(_high_risk_response())
+    sessionmaker = _fake_sessionmaker(
+        [
+            _FakeResult(scalar_rows=["consolidated", "original"]),
+            _FakeResult(scalar_rows=[("I", "GENERAL PROVISIONS")]),
+            _FakeResult(scalar_rows=_make_risk_db_rows()),
+        ]
+    )
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
+        server.add_tool(build_classify_ai_risk_tool())
+        yield {
+            "state": _make_state(
+                empty_catalog,
+                sessionmaker=sessionmaker,
+                decision_model=decision_model,
+            )
+        }
+
+    test_server = FastMCP(
+        "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
+    )
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            result = await client.call_tool(
+                "classify_ai_risk",
+                {"use_case": "AI recruitment CV screening system."},
+            )
+            data = result.structured_content
+            assert data is not None
+            assert data["category"] == "high_risk"
+            assert len(data["citations"]) == 2
+
+    asyncio.run(_run())
+
+    missing_sessionmaker = _fake_sessionmaker(
+        [
+            _FakeResult(scalar_rows=[]),
+        ]
+    )
+    ready_catalog = CorpusCatalog(versions=("consolidated",), chapters=())
+
+    @asynccontextmanager
+    async def missing_lifespan(
+        server: FastMCP,
+    ) -> AsyncGenerator[dict[str, ServerState]]:
+        server.add_tool(build_classify_ai_risk_tool())
+        yield {
+            "state": _make_state(
+                ready_catalog,
+                sessionmaker=missing_sessionmaker,
+                decision_model=decision_model,
+            )
+        }
+
+    missing_server = FastMCP("test-eu-ai-act-missing", lifespan=missing_lifespan)
+
+    async def _run_missing() -> None:
+        async with Client(missing_server) as client:
+            with pytest.raises(ToolError, match="art_5"):
+                await client.call_tool(
+                    "classify_ai_risk",
+                    {"use_case": "Customer chatbot"},
+                )
+
+    asyncio.run(_run_missing())
+
+
+def test_mcp_classify_ai_risk_rejects_blank_use_case_and_wraps_model_errors() -> None:
+    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
+    risk_store = _make_ready_risk_store()
+
+    class _FailingDecisionClient:
+        async def decide(
+            self, request: DecisionRequest, model_settings: DecisionModelSettings
+        ) -> DecisionResponse:
+            raise ModelAPIError("gpt-6-luna", "upstream decision timeout")
+
+    @asynccontextmanager
+    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
+        server.add_tool(build_classify_ai_risk_tool())
+        yield {
+            "state": _make_state(
+                catalog,
+                decision_model=_FailingDecisionClient(),
+                risk_store=risk_store,
+            )
+        }
+
+    test_server = FastMCP("test-eu-ai-act-errors", lifespan=test_lifespan)
+
+    async def _run() -> None:
+        async with Client(test_server) as client:
+            with pytest.raises(ToolError, match="use_case"):
+                await client.call_tool("classify_ai_risk", {"use_case": "   "})
+
+            with pytest.raises(ToolError, match="upstream decision timeout"):
+                await client.call_tool(
+                    "classify_ai_risk", {"use_case": "Customer chatbot"}
+                )
+
+    asyncio.run(_run())

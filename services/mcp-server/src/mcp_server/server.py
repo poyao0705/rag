@@ -9,7 +9,15 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 from mcp import types as mcp_types
+from openai import AsyncOpenAI
 from pydantic import Field
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UserError,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
@@ -18,6 +26,14 @@ from mcp_server.catalog import (
     CorpusCatalog,
     apply_tool_metadata,
     load_corpus_catalog,
+)
+from mcp_server.risk import (
+    DecisionClient,
+    RiskClassification,
+    RiskReferenceStore,
+    classify_use_case,
+    create_decision_model,
+    load_risk_reference_store,
 )
 from rag_core.config import settings
 from rag_core.db import create_db_engine, create_sessionmaker
@@ -39,6 +55,13 @@ from rag_core.embeddings import OpenAIQueryEmbedder, create_openai_client
 
 DEFAULT_SEARCH_TOP_K = 10
 
+CLASSIFY_AI_RISK_DESCRIPTION = (
+    "Assess an AI use case description against the EU AI Act risk tiers "
+    "(prohibited, high_risk, limited_risk, minimal_risk), returning the "
+    "category, calibrated confidence score, tier probabilities, and supporting "
+    "legislative citations."
+)
+
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
@@ -47,7 +70,23 @@ class ServerState:
     catalog: CorpusCatalog
     sessionmaker: SessionFactory
     embedder: QueryEmbedder
+    decision_model: DecisionClient
+    risk_store: RiskReferenceStore = field(default_factory=RiskReferenceStore.empty)
     catalog_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def ensure_risk_store(self) -> RiskReferenceStore:
+        if self.risk_store.is_ready:
+            return self.risk_store
+        async with self.catalog_lock:
+            if self.risk_store.is_ready:
+                return self.risk_store
+            if self.catalog.default_version is None:
+                return self.risk_store
+            async with self.sessionmaker() as session:
+                self.risk_store = await load_risk_reference_store(
+                    session, self.catalog.default_version
+                )
+            return self.risk_store
 
     @classmethod
     async def from_context(cls, ctx: Context) -> Self:
@@ -180,8 +219,34 @@ async def get_provision(
         )
 
 
-async def classify_ai_risk(ctx: Context, use_case: str) -> None:
-    pass
+async def classify_ai_risk(
+    ctx: Context,
+    use_case: Annotated[
+        str,
+        Field(
+            min_length=1,
+            description=(
+                "Concrete description of the AI system, its intended purpose, "
+                "and deployment context to assess under the EU AI Act."
+            ),
+        ),
+    ],
+) -> RiskClassification:
+    """Classify an AI use case into its EU AI Act risk tier."""
+    state = await ServerState.from_context(ctx)
+    risk_store = await state.ensure_risk_store()
+    try:
+        return await classify_use_case(use_case, risk_store, state.decision_model)
+    except (
+        ValueError,
+        RuntimeError,
+        ModelAPIError,
+        ModelHTTPError,
+        UnexpectedModelBehavior,
+        ContentFilterError,
+        UserError,
+    ) as exc:
+        raise ToolError(str(exc)) from exc
 
 
 def build_search_tool(catalog: CorpusCatalog) -> Tool:
@@ -203,9 +268,17 @@ def build_get_provision_tool(catalog: CorpusCatalog) -> Tool:
     )
 
 
+def build_classify_ai_risk_tool() -> Tool:
+    return Tool.from_function(
+        classify_ai_risk,
+        description=CLASSIFY_AI_RISK_DESCRIPTION,
+    )
+
+
 def register_tools(server: FastMCP, catalog: CorpusCatalog) -> None:
     server.add_tool(build_search_tool(catalog))
     server.add_tool(build_get_provision_tool(catalog))
+    server.add_tool(build_classify_ai_risk_tool())
 
 
 @asynccontextmanager
@@ -214,10 +287,20 @@ async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerSta
         engine = create_db_engine()
         stack.push_async_callback(engine.dispose)
         openai_client = await stack.enter_async_context(create_openai_client())
+        decision_openai_client = await stack.enter_async_context(
+            AsyncOpenAI(
+                api_key=settings.openai_api_key.get_secret_value(),
+                timeout=settings.agent_openai_timeout,
+                max_retries=settings.agent_openai_max_retries,
+            )
+        )
         sessionmaker = create_sessionmaker(engine)
 
         async with sessionmaker() as session:
             catalog = await load_corpus_catalog(session)
+            risk_store = await load_risk_reference_store(
+                session, catalog.default_version
+            )
 
         register_tools(server, catalog)
 
@@ -226,6 +309,8 @@ async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerSta
                 catalog=catalog,
                 sessionmaker=sessionmaker,
                 embedder=OpenAIQueryEmbedder(openai_client),
+                decision_model=create_decision_model(decision_openai_client),
+                risk_store=risk_store,
             )
         }
 
