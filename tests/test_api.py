@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 import pytest
 from fastmcp import FastMCP
+from mcp.client.caching import CacheConfig
 from mcp.shared.exceptions import MCPError
 from pydantic_ai.models.test import TestModel
 
@@ -74,7 +75,8 @@ def test_health_returns_200_with_live_mcp_tool_count() -> None:
 )
 def test_health_returns_503_when_mcp_probe_fails(exc: Exception) -> None:
     class FailingClient:
-        async def list_tools(self) -> list[Any]:
+        async def list_tools(self, *, cache_mode: str = "use") -> list[Any]:
+            assert cache_mode == "bypass"
             raise exc
 
     fake_toolset = SimpleNamespace(client=FailingClient())
@@ -150,3 +152,77 @@ def test_default_otel_endpoint_targets_phoenix() -> None:
         Settings.model_fields["otel_exporter_otlp_endpoint"].default
         == "http://localhost:6006"
     )
+
+
+def test_mcp_toolset_refreshes_tool_description_after_cache_ttl() -> None:
+    now = 1000.0
+    server = FastMCP("test-ttl-mcp", on_duplicate="replace", cache_ttl=60)
+
+    @server.tool
+    def search_ai_act(query: str) -> str:
+        """Description v1"""
+        return query
+
+    async def _run() -> None:
+        nonlocal now
+        toolset = create_mcp_toolset(
+            server,
+            cache=CacheConfig(clock=lambda: now),
+        )
+        assert toolset.cache_tools is False
+        async with toolset:
+            initial = await toolset.list_tools()
+            assert initial[0].description == "Description v1"
+
+            @server.tool
+            def search_ai_act(query: str) -> str:
+                """Description v2"""
+                return query
+
+            now += 30.0
+            cached = await toolset.list_tools()
+            assert cached[0].description == "Description v1"
+
+            now += 31.0
+            refreshed = await toolset.list_tools()
+            assert refreshed[0].description == "Description v2"
+
+    asyncio.run(_run())
+
+
+def test_health_bypasses_mcp_tool_list_cache() -> None:
+    now = 1000.0
+    server = FastMCP("test-health-bypass-mcp", on_duplicate="replace", cache_ttl=60)
+
+    @server.tool
+    def search_ai_act(query: str) -> str:
+        return query
+
+    async def _run() -> None:
+        toolset = create_mcp_toolset(
+            server,
+            cache=CacheConfig(clock=lambda: now),
+        )
+        async with toolset:
+            assert len(await toolset.list_tools()) == 1
+
+            @server.tool
+            def get_provision(number: str) -> str:
+                return number
+
+            assert len(await toolset.list_tools()) == 1
+
+            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+            try:
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as client:
+                    response = await client.get("/health")
+            finally:
+                app.dependency_overrides.pop(get_mcp_toolset, None)
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "mcp_ok": True, "mcp_tools": 2}
+
+    asyncio.run(_run())

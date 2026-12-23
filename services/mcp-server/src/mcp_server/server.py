@@ -8,6 +8,7 @@ from typing import Annotated, Self
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
+from mcp import types as mcp_types
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +57,7 @@ class ServerState:
         if state.catalog.versions:
             return state
 
+        reloaded_catalog = False
         async with state.catalog_lock:
             if state.catalog.versions:
                 return state
@@ -64,6 +66,9 @@ class ServerState:
             if reloaded.versions:
                 state.catalog = reloaded
                 register_tools(ctx.fastmcp, reloaded)
+                reloaded_catalog = True
+        if reloaded_catalog:
+            await ctx.send_notification(mcp_types.ToolListChangedNotification())
         return state
 
 
@@ -229,6 +234,7 @@ mcp = FastMCP(
     "eu-ai-act",
     lifespan=server_lifespan,
     on_duplicate="replace",
+    cache_ttl=settings.mcp_tools_cache_ttl,
 )
 
 

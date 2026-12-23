@@ -3,10 +3,14 @@ import time
 from dataclasses import dataclass, field
 
 import structlog
+from fastmcp import FastMCP
+from fastmcp.client import Client as FastMCPClient
+from fastmcp.client.transports import ClientTransport
+from mcp.client.caching import CacheConfig
 from openai import AsyncOpenAI
 from pydantic import ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext, ToolReturn, UsageLimits
-from pydantic_ai.mcp import CallToolFunc, MCPToolset, MCPToolsetClient, ToolResult
+from pydantic_ai.mcp import CallToolFunc, MCPToolset, ToolResult
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -37,6 +41,10 @@ insufficient evidence in the EU AI Act rather than guessing.
 """
 
 DEFAULT_USAGE_LIMITS = UsageLimits(tool_calls_limit=settings.agent_tool_calls_limit)
+DEFAULT_MCP_INIT_TIMEOUT = 5.0
+DEFAULT_MCP_READ_TIMEOUT = 300.0
+
+type MCPTarget = FastMCP | ClientTransport | str
 
 
 @dataclass(frozen=True)
@@ -146,12 +154,23 @@ async def process_mcp_tool_call(
     return result
 
 
-def create_mcp_toolset(target: MCPToolsetClient) -> MCPToolset[AgentDeps]:
-    return MCPToolset(
+def create_mcp_toolset(
+    target: MCPTarget,
+    *,
+    cache: CacheConfig | bool = True,
+) -> MCPToolset[AgentDeps]:
+    client = FastMCPClient(
         target,
+        cache=cache,
+        init_timeout=DEFAULT_MCP_INIT_TIMEOUT,
+        timeout=DEFAULT_MCP_READ_TIMEOUT,
+    )
+    return MCPToolset(
+        client,
         process_tool_call=process_mcp_tool_call,
         tool_error_behavior="retry",
         max_retries=settings.mcp_max_retries,
+        cache_tools=False,
     )
 
 

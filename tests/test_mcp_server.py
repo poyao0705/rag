@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from mcp.client.caching import CacheConfig
 from pydantic import ValidationError
 
 import mcp_server.server as server_module
@@ -598,11 +599,29 @@ def test_mcp_get_provision_directly_triggers_lazy_catalog_reload() -> None:
         yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
 
     test_server = FastMCP(
-        "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
+        "test-eu-ai-act",
+        lifespan=test_lifespan,
+        on_duplicate="replace",
+        cache_ttl=60,
     )
 
     async def _run() -> None:
-        async with Client(test_server) as client:
+        now = 1000.0
+        async with Client(
+            test_server,
+            cache=CacheConfig(clock=lambda: now),
+        ) as client:
+            initial_tools = await client.list_tools()
+            initial_provision = next(
+                t for t in initial_tools if t.name == "get_provision"
+            )
+            assert (
+                "enum"
+                not in initial_provision.input_schema["properties"]["document_version"][
+                    "anyOf"
+                ][0]
+            )
+
             recital_result = await client.call_tool(
                 "get_provision",
                 {"section_type": "recital", "number": "7"},
@@ -656,3 +675,9 @@ def test_parse_args_defaults_to_local_http_endpoint(
     assert custom.host == "0.0.0.0"
     assert custom.port == 9001
     assert custom.path == "/custom"
+
+
+def test_mcp_server_emits_configured_tool_list_cache_ttl() -> None:
+    cache_hints = server_module.mcp._mcp_server.cache_hints
+    assert cache_hints is not None
+    assert cache_hints["tools/list"].ttl_ms == settings.mcp_tools_cache_ttl * 1000

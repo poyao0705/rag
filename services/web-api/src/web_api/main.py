@@ -58,7 +58,7 @@ app.add_middleware(CorrelationIdMiddleware)
 @app.get("/health")
 async def health(mcp_toolset: McpToolsetDep) -> JSONResponse:
     try:
-        tools = await mcp_toolset.client.list_tools()
+        tools = await mcp_toolset.client.list_tools(cache_mode="bypass")
     except (httpx.HTTPError, MCPError, OSError, RuntimeError, TimeoutError) as exc:
         logger.warning("health_check_failed", error=str(exc))
         return JSONResponse(

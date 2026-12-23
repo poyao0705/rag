@@ -40,6 +40,8 @@ def test_settings_normalizes_log_level_case() -> None:
         {"mcp_port": 70000},
         {"mcp_path": "mcp"},
         {"mcp_max_retries": -1},
+        {"mcp_tools_cache_ttl": 0},
+        {"mcp_tools_cache_ttl": -10},
         {"postgres_port": 0},
     ],
 )

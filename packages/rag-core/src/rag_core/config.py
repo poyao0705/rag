@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     mcp_port: int = Field(default=8001, gt=0, le=65535)
     mcp_path: UrlPath = "/mcp"
     mcp_max_retries: int = Field(default=2, ge=0)
+    mcp_tools_cache_ttl: int = Field(default=60, gt=0)
     otel_exporter_otlp_endpoint: str = "http://localhost:6006"
     otel_capture_http_bodies: bool = True
 
