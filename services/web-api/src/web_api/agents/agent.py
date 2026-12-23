@@ -27,7 +27,8 @@ You are an EU AI Act regulatory assistant.
 
 Rules:
 1. Ground every factual claim strictly in text returned by the MCP tools \
-(`search_ai_act` and `get_provision`). Do not rely on ungrounded prior knowledge.
+(`search_ai_act`, `get_provision`, and `classify_ai_risk`). Do not rely on \
+ungrounded prior knowledge.
 2. Cite the exact provision (Article, Annex, or Recital number), \
 `document_version` (`consolidated` or `original`), and inline marker \
 `[cite:<provision_id>]` (e.g. `Article 5 (consolidated) [cite:142]`) for every \
@@ -77,14 +78,23 @@ def extract_citations(payload: object) -> list[Citation]:
 
     citations: list[Citation] = []
     for item in items:
-        raw = item.get("citation") if isinstance(item, dict) else None
-        if isinstance(raw, Citation):
-            citations.append(raw)
-        elif isinstance(raw, dict):
-            try:
-                citations.append(Citation.model_validate(raw))
-            except ValidationError as exc:
-                logger.debug("invalid_citation_payload", error=str(exc))
+        if not isinstance(item, dict):
+            continue
+        raw_entries: list[object] = []
+        singular = item.get("citation")
+        if singular is not None:
+            raw_entries.append(singular)
+        plural = item.get("citations")
+        if isinstance(plural, list):
+            raw_entries.extend(plural)
+        for raw in raw_entries:
+            if isinstance(raw, Citation):
+                citations.append(raw)
+            elif isinstance(raw, dict):
+                try:
+                    citations.append(Citation.model_validate(raw))
+                except ValidationError as exc:
+                    logger.debug("invalid_citation_payload", error=str(exc))
     return citations
 
 

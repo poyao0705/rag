@@ -59,6 +59,23 @@ def _build_fake_mcp() -> FastMCP:
             citation=_citation(99, number),
         )
 
+    @mcp.tool
+    def classify_ai_risk(use_case: str) -> dict[str, object]:
+        return {
+            "category": "high_risk",
+            "confidence": 0.91,
+            "tier_probabilities": {
+                "prohibited": 0.02,
+                "high_risk": 0.91,
+                "limited_risk": 0.05,
+                "minimal_risk": 0.02,
+            },
+            "citations": [
+                _citation(101, "6").model_dump(),
+                _citation(102, "50").model_dump(),
+            ],
+        }
+
     return mcp
 
 
@@ -236,3 +253,76 @@ def test_agent_model_configures_bounded_timeout_and_retries() -> None:
     assert DEFAULT_USAGE_LIMITS.tool_calls_limit == settings.agent_tool_calls_limit
     toolset = create_mcp_toolset(_build_fake_mcp())
     assert toolset.max_retries == settings.mcp_max_retries
+
+
+def test_mcp_toolset_extracts_plural_citations_from_classify_ai_risk() -> None:
+    async def run() -> tuple[str, AgentDeps]:
+        deps = AgentDeps()
+        toolset = create_mcp_toolset(_build_fake_mcp())
+        async with toolset:
+            with agent.override(
+                model=TestModel(
+                    call_tools=["classify_ai_risk"],
+                    custom_output_text="High-risk under Article 6 [cite:101] and [cite:102].",
+                )
+            ):
+                result = await agent.run(
+                    "Is an AI CV screener high-risk?", deps=deps, toolsets=[toolset]
+                )
+        return result.output, deps
+
+    output, deps = asyncio.run(run())
+    assert output == "High-risk under Article 6 [cite:101] and [cite:102]."
+    assert set(deps.retrieved_citations) == {101, 102}
+    assert len(deps.traces) == 1
+    assert deps.traces[0].tool_name == "classify_ai_risk"
+    assert deps.traces[0].status == "ok"
+
+
+def test_verify_citations_allows_prior_turn_classify_ai_risk_history() -> None:
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart(content="Is CV screening high-risk?")]),
+        ModelResponse(
+            parts=[
+                ToolCallPart(
+                    "classify_ai_risk",
+                    {"use_case": "CV screening"},
+                    tool_call_id="call_risk_1",
+                )
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(
+                    tool_name="classify_ai_risk",
+                    tool_call_id="call_risk_1",
+                    content={
+                        "category": "high_risk",
+                        "confidence": 0.91,
+                        "citations": [
+                            _citation(101, "6").model_dump(),
+                            _citation(102, "50").model_dump(),
+                        ],
+                    },
+                )
+            ]
+        ),
+        ModelResponse(parts=[TextPart("High-risk [cite:101].")]),
+    ]
+
+    async def run() -> tuple[str, AgentDeps]:
+        deps = AgentDeps()
+        with agent.override(
+            model=TestModel(
+                call_tools=[],
+                custom_output_text="Still high-risk [cite:101] and [cite:102].",
+            )
+        ):
+            result = await agent.run(
+                "Recap the citations", deps=deps, message_history=history
+            )
+        return result.output, deps
+
+    output, deps = asyncio.run(run())
+    assert output == "Still high-risk [cite:101] and [cite:102]."
+    assert {101, 102}.issubset(deps.retrieved_citations)
