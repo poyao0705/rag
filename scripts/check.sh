@@ -23,7 +23,7 @@ else
   AST_GREP=(uvx --from ast-grep-cli ast-grep)
 fi
 
-"${AST_GREP[@]}" scan -r rules/ast-grep-rules/rules/poteto-python.yaml packages/ services/ jobs/
+"${AST_GREP[@]}" scan -r rules/ast-grep-rules/rules/poteto-python.yaml packages/ services/ jobs/ tests/
 
 if [[ "$STATIC_ONLY" -eq 0 ]]; then
   "${AST_GREP[@]}" test -c rules/ast-grep-rules/.sgconfig.yaml --skip-snapshot-tests
