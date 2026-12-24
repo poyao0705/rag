@@ -390,7 +390,7 @@ req = json.loads(sys.stdin.read())
 cite_ids = [int(x) for x in req.get("cite_ids", [])]
 
 async def main() -> dict[str, object]:
-    heads = list(ScriptDirectory("jobs/ingest/alembic").get_heads())
+    heads = list(ScriptDirectory("migrations").get_heads())
     engine = create_db_engine()
     try:
         async with engine.connect() as conn:
@@ -756,7 +756,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
         raise HarnessError(
             f"Database migrations are not at head "
             f"(current={snapshot.alembic_versions}, heads={snapshot.alembic_heads}). "
-            "Run `uv --directory jobs/ingest run alembic upgrade head`."
+            "Run `uv --directory migrations run alembic upgrade head`."
         )
     if not bool(args.allow_empty_corpus):
         act_versions = sorted(str(a.get("version", "")) for a in snapshot.acts)

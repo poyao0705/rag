@@ -20,7 +20,7 @@ cp -n .env.example .env
 # Ensure OPENAI_API_KEY and POSTGRES_* are set in .env
 docker compose up -d paradedb
 uv sync
-uv --directory jobs/ingest run alembic upgrade head
+uv --directory migrations run alembic upgrade head
 uv run python -m ingest.ingest
 ```
 

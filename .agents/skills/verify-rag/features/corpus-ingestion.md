@@ -15,7 +15,7 @@ Idempotent corpus ingestion fetches the `original` (`32024R1689`) and `consolida
 
 Preconditions:
 
-- `paradedb-rag` is running on `127.0.0.1:5432` with `uv --directory jobs/ingest run alembic upgrade head` applied.
+- `paradedb-rag` is running on `127.0.0.1:5432` with `uv --directory migrations run alembic upgrade head` applied.
 - Outbound HTTPS access to `publications.europa.eu` (EUR-Lex Cellar) is available, and `.env` sets `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `OPENAI_API_KEY` (with `LOG_LEVEL=INFO` or `DEBUG` so skip/ingest log lines emit).
 - No other verification run is concurrently mutating ParadeDB.
 

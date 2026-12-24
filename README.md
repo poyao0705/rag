@@ -7,7 +7,8 @@ Hybrid BM25 + pgvector RAG and streaming citation-verified agent over the EU AI 
 - [`packages/rag-core`](packages/rag-core): shared config, logging, schemas (`rag-core`), and DB/retrieval layer (`rag-core[db]`).
 - [`services/web-api`](services/web-api): FastAPI + PydanticAI agent (depends on `rag-core` only—no ParadeDB/SQLAlchemy dependencies).
 - [`services/mcp-server`](services/mcp-server): standalone FastMCP server over Streamable HTTP (depends on `rag-core[db]`).
-- [`jobs/ingest`](jobs/ingest): Alembic migrations and EUR-Lex corpus ingestion job (depends on `rag-core[db]`).
+- [`jobs/ingest`](jobs/ingest): EUR-Lex corpus ingestion job (depends on `rag-core[db]`).
+- [`migrations`](migrations): Alembic database migrations (depends on `rag-core[db]`).
 
 ## Quick Start
 
@@ -24,7 +25,7 @@ Hybrid BM25 + pgvector RAG and streaming citation-verified agent over the EU AI 
 
    ```bash
    uv sync
-   uv --directory jobs/ingest run alembic upgrade head
+   uv --directory migrations run alembic upgrade head
    uv run python -m ingest.ingest
    ```
 
@@ -47,6 +48,7 @@ Hybrid BM25 + pgvector RAG and streaming citation-verified agent over the EU AI 
    uv sync --frozen --no-dev --package web-api
    uv sync --frozen --no-dev --package mcp-server
    uv sync --frozen --no-dev --package ingest
+   uv sync --frozen --no-dev --package migrations
    ```
 
 ## Verification & Guardrails

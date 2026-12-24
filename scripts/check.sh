@@ -14,7 +14,7 @@ fi
 
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy packages services jobs tests
+uv run mypy packages services jobs migrations tests
 uv run tach check
 
 if command -v ast-grep >/dev/null 2>&1; then
@@ -23,7 +23,7 @@ else
   AST_GREP=(uvx --from ast-grep-cli ast-grep)
 fi
 
-"${AST_GREP[@]}" scan -r rules/ast-grep-rules/rules/poteto-python.yaml packages/ services/ jobs/ tests/
+"${AST_GREP[@]}" scan -r rules/ast-grep-rules/rules/poteto-python.yaml packages/ services/ jobs/ migrations/ tests/
 
 if [[ "$STATIC_ONLY" -eq 0 ]]; then
   "${AST_GREP[@]}" test -c rules/ast-grep-rules/.sgconfig.yaml --skip-snapshot-tests

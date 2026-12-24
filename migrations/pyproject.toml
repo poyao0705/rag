@@ -1,0 +1,17 @@
+[project]
+name = "migrations"
+version = "0.1.0"
+requires-python = ">=3.15"
+dependencies = [
+  "alembic>=1.20.1",
+  "rag-core[db]",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+rag-core = { workspace = true }
+
+[tool.alembic]
+script_location = "%(here)s"

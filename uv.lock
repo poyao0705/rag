@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "ingest",
     "mcp-server",
+    "migrations",
     "rag-core",
     "rag-workspace",
     "web-api",
@@ -1004,7 +1005,6 @@ name = "ingest"
 version = "0.1.0"
 source = { editable = "jobs/ingest" }
 dependencies = [
-    { name = "alembic" },
     { name = "beautifulsoup4" },
     { name = "httpx" },
     { name = "langchain-text-splitters" },
@@ -1013,7 +1013,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "alembic", specifier = ">=1.20.1" },
     { name = "beautifulsoup4", specifier = ">=4.15.0" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "langchain-text-splitters", specifier = ">=1.2.0" },
@@ -1502,6 +1501,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5c/3e/afcde6bbc733026a8b67e4f3ab9d386facf175f269e766f4bf83fb357ec3/meteorjson-3.13.0-cp315-cp315-win32.whl", hash = "sha256:26721df3ff7dfb6abca8a00f3df246176f2a56d93e0fcc57608b941f15ca6789", size = 123734, upload-time = "2026-12-09T17:06:27.828Z" },
     { url = "https://files.pythonhosted.org/packages/0b/3e/72d764ecdf89539741ba3a05b9cceed14a44f2646795c18487b90fc48d1f/meteorjson-3.13.0-cp315-cp315-win_amd64.whl", hash = "sha256:865e98b1bc9aa68cd7f5b82f21a411565f8f6f2faf9d9dfe033f73e8d93bfea9", size = 123275, upload-time = "2026-12-09T17:06:29.183Z" },
     { url = "https://files.pythonhosted.org/packages/ce/46/2642247cc775537364016d84f1577dc4d468f68c619d2e3746dffdc33144/meteorjson-3.13.0-cp315-cp315-win_arm64.whl", hash = "sha256:28b60c6c6b9fd417707c2bffd020780d737267446f2d3aa403c7c29e98fbec04", size = 125891, upload-time = "2026-12-09T17:06:30.458Z" },
+]
+
+[[package]]
+name = "migrations"
+version = "0.1.0"
+source = { virtual = "migrations" }
+dependencies = [
+    { name = "alembic" },
+    { name = "rag-core", extra = ["db"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.20.1" },
+    { name = "rag-core", extras = ["db"], editable = "packages/rag-core" },
 ]
 
 [[package]]
@@ -2281,6 +2295,7 @@ dev = [
     { name = "hypothesis" },
     { name = "ingest" },
     { name = "mcp-server" },
+    { name = "migrations" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -2297,6 +2312,7 @@ dev = [
     { name = "hypothesis", specifier = ">=6.177.1" },
     { name = "ingest", editable = "jobs/ingest" },
     { name = "mcp-server", editable = "services/mcp-server" },
+    { name = "migrations", virtual = "migrations" },
     { name = "mypy", specifier = ">=2.5.0" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pytest", specifier = ">=9.2.0" },

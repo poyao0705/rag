@@ -3,7 +3,6 @@ name = "ingest"
 version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
-  "alembic>=1.20.1",
   "beautifulsoup4>=4.15.0",
   "httpx>=0.29.0",
   "langchain-text-splitters>=1.2.0",
@@ -19,7 +18,3 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ingest"]
-
-[tool.alembic]
-script_location = "%(here)s/alembic"
-prepend_sys_path = ["src"]

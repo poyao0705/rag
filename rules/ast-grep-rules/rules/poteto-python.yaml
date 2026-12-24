@@ -8,7 +8,7 @@ message: >-
   an explicit reason (`# noqa: CODE -- reason`,
   `# type: ignore[code] -- reason`, `# shortcut: limit, upgrade trigger`).
 ignores:
-  - "**/alembic/versions/**"
+  - "**/migrations/versions/**"
   - "**/tests/fixtures/**"
 rule:
   all:
@@ -43,7 +43,7 @@ message: >-
   asyncio.run() is banned in app runtime code because uvicorn already owns
   the event loop. Make the caller async and await the coroutine instead.
 ignores:
-  - "**/alembic/**"
+  - "**/migrations/**"
   - "**/jobs/ingest/**"
   - "**/tests/**"
 rule:

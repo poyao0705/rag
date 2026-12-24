@@ -9,7 +9,7 @@ forbid_circular_dependencies = true
 exclude = [
   "**/__pycache__",
   "**/.venv",
-  "jobs/ingest/alembic",
+  "migrations",
   "tests",
 ]
 

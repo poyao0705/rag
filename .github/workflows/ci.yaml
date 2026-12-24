@@ -36,7 +36,7 @@ jobs:
       - name: Run database migrations
         env:
           ENV_ID: testing
-        run: uv --directory jobs/ingest run alembic upgrade head
+        run: uv --directory migrations run alembic upgrade head
       - name: Run canonical QA checks
         env:
           ENV_ID: testing

@@ -8,13 +8,14 @@ dependencies = []
 package = false
 
 [tool.uv.workspace]
-members = ["packages/*", "services/*", "jobs/*"]
+members = ["packages/*", "services/*", "jobs/*", "migrations"]
 
 [dependency-groups]
 dev = [
   "hypothesis>=6.177.1",
   "ingest",
   "mcp-server",
+  "migrations",
   "mypy>=2.5.0",
   "pre-commit>=4.7.0",
   "pytest>=9.2.0",
@@ -29,6 +30,7 @@ rag-core = { workspace = true }
 web-api = { workspace = true }
 mcp-server = { workspace = true }
 ingest = { workspace = true }
+migrations = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -41,7 +43,7 @@ src = [
   "services/mcp-server/src",
   "jobs/ingest/src",
 ]
-exclude = ["jobs/ingest/alembic/versions"]
+exclude = ["migrations/versions"]
 
 [tool.ruff.lint]
 select = [
@@ -62,7 +64,7 @@ select = [
 ignore = ["E501", "TRY003"]
 
 [tool.ruff.lint.per-file-ignores]
-"jobs/ingest/alembic/env.py" = ["F401"]
+"migrations/env.py" = ["F401"]
 "jobs/ingest/src/**" = ["T20"]
 "tests/**" = ["TID251", "T20"]
 
@@ -89,7 +91,7 @@ mypy_path = [
 warn_unused_ignores = true
 enable_error_code = ["ignore-without-code"]
 plugins = ["pydantic.mypy"]
-exclude = ["alembic/versions/"]
+exclude = ["migrations/versions/"]
 
 [[tool.mypy.overrides]]
 module = ["paradedb", "paradedb.*"]
