@@ -61,9 +61,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body className="font-sans [overflow-wrap:anywhere] antialiased selection:bg-[rgba(79,184,178,0.24)]">
         <ThemerProvider>
-          <Header />
-          {children}
-          <Footer />
+          <div className="grid min-h-dvh grid-rows-[auto_1fr_auto]">
+            <Header />
+            <div className="flex min-w-0 flex-col">{children}</div>
+            <Footer />
+          </div>
           <TanStackDevtools
             config={{
               position: "bottom-right",

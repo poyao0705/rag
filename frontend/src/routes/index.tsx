@@ -24,6 +24,12 @@ function App() {
             About This Starter
           </a>
           <a
+            href="/chat"
+            className="rounded-full border border-[rgba(50,143,151,0.3)] bg-[rgba(79,184,178,0.14)] px-5 py-2.5 text-sm font-semibold text-lagoon-deep no-underline transition hover:-translate-y-0.5 hover:bg-[rgba(79,184,178,0.24)]"
+          >
+            Chat
+          </a>
+          <a
             href="https://tanstack.com/router"
             target="_blank"
             rel="noopener noreferrer"
