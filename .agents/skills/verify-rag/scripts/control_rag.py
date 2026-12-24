@@ -19,16 +19,18 @@ from urllib.parse import urlparse
 SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 CITE_RE = re.compile(r"\[cite:([^\]]*)\]")
 EXPECTED_ACT_VERSIONS = ("consolidated", "original")
-EXPECTED_MCP_TOOLS = ("get_provision", "search_ai_act")
+EXPECTED_MCP_TOOLS = ("classify_ai_risk", "get_provision", "search_ai_act")
+VALID_RISK_CATEGORIES = ("prohibited", "high_risk", "limited_risk", "minimal_risk")
 
 SCRIPT_PATH = Path(__file__).resolve()
 REPO_ROOT = SCRIPT_PATH.parents[4]
+BACKEND_ROOT = REPO_ROOT / "backend"
 SOURCE_DIRS = (
-    REPO_ROOT / "packages",
-    REPO_ROOT / "services",
-    REPO_ROOT / "jobs",
+    BACKEND_ROOT / "packages",
+    BACKEND_ROOT / "services",
+    BACKEND_ROOT / "jobs",
 )
-VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
+VENV_PYTHON = BACKEND_ROOT / ".venv" / "bin" / "python"
 POLL_EVENT = threading.Event()
 
 
@@ -64,6 +66,7 @@ class CorpusSnapshot:
     provision_breakdown: list[dict[str, object]]
     provision_count: int
     chunk_count: int
+    embedded_chunk_count: int
     error: str | None = None
 
 
@@ -187,7 +190,8 @@ def remove_tree(path: Path) -> None:
 def require_venv_python() -> Path:
     if not VENV_PYTHON.is_file():
         raise HarnessError(
-            f"Missing Python environment at {VENV_PYTHON}. Run `uv sync` first."
+            f"Missing Python environment at {VENV_PYTHON}. "
+            "Run `uv --directory backend sync` first."
         )
     return VENV_PYTHON
 
@@ -390,7 +394,7 @@ req = json.loads(sys.stdin.read())
 cite_ids = [int(x) for x in req.get("cite_ids", [])]
 
 async def main() -> dict[str, object]:
-    heads = list(ScriptDirectory("migrations").get_heads())
+    heads = list(ScriptDirectory("backend/migrations").get_heads())
     engine = create_db_engine()
     try:
         async with engine.connect() as conn:
@@ -423,6 +427,13 @@ async def main() -> dict[str, object]:
             chunk_total = int(
                 (await conn.execute(text("SELECT COUNT(*)::int FROM chunks"))).scalar_one()
             )
+            embedded_chunk_total = int(
+                (
+                    await conn.execute(
+                        text("SELECT COUNT(*)::int FROM chunks WHERE embedding IS NOT NULL")
+                    )
+                ).scalar_one()
+            )
             resolved_cites: dict[str, dict[str, object]] = {}
             if cite_ids:
                 crows = (
@@ -449,6 +460,7 @@ async def main() -> dict[str, object]:
                 "provision_breakdown": breakdown,
                 "provision_count": prov_total,
                 "chunk_count": chunk_total,
+                "embedded_chunk_count": embedded_chunk_total,
                 "resolved_citations": resolved_cites,
                 "error": None,
             }
@@ -463,6 +475,7 @@ async def main() -> dict[str, object]:
             "provision_breakdown": [],
             "provision_count": 0,
             "chunk_count": 0,
+            "embedded_chunk_count": 0,
             "resolved_citations": {},
             "error": f"{type(exc).__name__}: {exc}",
         }
@@ -552,6 +565,9 @@ def inspect_corpus(
         provision_breakdown=breakdown,
         provision_count=parse_int(raw.get("provision_count", 0), "provision_count"),
         chunk_count=parse_int(raw.get("chunk_count", 0), "chunk_count"),
+        embedded_chunk_count=parse_int(
+            raw.get("embedded_chunk_count", 0), "embedded_chunk_count"
+        ),
         error=str(err_val) if err_val is not None else None,
     )
     resolved = _dict_str_obj(raw.get("resolved_citations"))
@@ -756,7 +772,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
         raise HarnessError(
             f"Database migrations are not at head "
             f"(current={snapshot.alembic_versions}, heads={snapshot.alembic_heads}). "
-            "Run `uv --directory migrations run alembic upgrade head`."
+            "Run `uv --directory backend/migrations run alembic upgrade head`."
         )
     if not bool(args.allow_empty_corpus):
         act_versions = sorted(str(a.get("version", "")) for a in snapshot.acts)
@@ -764,7 +780,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
             raise HarnessError(
                 f"Corpus is incomplete (acts={act_versions}, "
                 f"chunks={snapshot.chunk_count}). "
-                "Seed it with `uv run python -m ingest.ingest`."
+                "Seed it with `uv --directory backend run python -m ingest.ingest`."
             )
 
     sdir = scratch_dir_for(run_id)
@@ -1182,6 +1198,89 @@ def cmd_provision(args: argparse.Namespace) -> int:
     return emit_json(payload, exit_code=0 if passed else 1)
 
 
+def cmd_classify_risk(args: argparse.Namespace) -> int:
+    state = load_state(str(args.run_id))
+    tool_args: dict[str, object] = {"use_case": str(args.use_case)}
+    res = run_api_helper(
+        MCP_DRIVER_SNIPPET,
+        {
+            "mcp_url": state.mcp_url,
+            "op": "call_tool",
+            "tool_name": "classify_ai_risk",
+            "tool_args": tool_args,
+        },
+    )
+    expect_error = bool(args.expect_error)
+    expect_category = (
+        str(args.expect_category) if args.expect_category is not None else None
+    )
+    call_ok = bool(res.get("ok"))
+    if expect_error:
+        passed = not call_ok and bool(res.get("is_error"))
+        payload: dict[str, object] = {
+            "ok": passed,
+            "tool": "classify_ai_risk",
+            "args": tool_args,
+            "expected_error": True,
+            "error_type": res.get("error_type"),
+            "error": res.get("error"),
+        }
+    else:
+        doc = _dict_str_obj(res.get("structured_content"))
+        category = doc.get("category")
+        confidence = doc.get("confidence")
+        tier_probabilities = _dict_str_obj(doc.get("tier_probabilities"))
+        citations = [_dict_str_obj(item) for item in _list_of_obj(doc.get("citations"))]
+        cite_ids: list[int] = []
+        for citation in citations:
+            pid = citation.get("provision_id")
+            if isinstance(pid, int) and not isinstance(pid, bool):
+                cite_ids.append(pid)
+        verified_db_citations: dict[str, object] = {}
+        unresolved_cite_ids: list[int] = []
+        if cite_ids:
+            _, verified_db_citations = inspect_corpus(cite_ids=sorted(set(cite_ids)))
+            unresolved_cite_ids = [
+                cid for cid in sorted(set(cite_ids)) if str(cid) not in verified_db_citations
+            ]
+        confidence_valid = (
+            isinstance(confidence, (int, float))
+            and not isinstance(confidence, bool)
+            and 0.0 <= float(confidence) <= 1.0
+        )
+        category_valid = isinstance(category, str) and category in VALID_RISK_CATEGORIES
+        category_matches = (
+            expect_category is None or category == expect_category
+        )
+        passed = (
+            call_ok
+            and category_valid
+            and category_matches
+            and confidence_valid
+            and len(citations) > 0
+            and len(cite_ids) == len(citations)
+            and not unresolved_cite_ids
+        )
+        payload = {
+            "ok": passed,
+            "tool": "classify_ai_risk",
+            "args": tool_args,
+            "expected_category": expect_category,
+            "category": category,
+            "confidence": confidence,
+            "tier_probabilities": tier_probabilities,
+            "citation_count": len(citations),
+            "citations": citations,
+            "verified_db_citations": verified_db_citations,
+            "unresolved_cite_ids": unresolved_cite_ids,
+            "error": res.get("error"),
+        }
+    saved = write_artifact(state.run_id, args.artifact, payload)
+    if saved is not None:
+        payload["artifact_path"] = saved
+    return emit_json(payload, exit_code=0 if passed else 1)
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
     state = load_state(str(args.run_id))
     prompt_text = str(args.prompt)
@@ -1325,6 +1424,7 @@ def cmd_db_corpus(args: argparse.Namespace) -> int:
         snapshot.db_ok
         and snapshot.alembic_at_head
         and snapshot.chunk_count > 0
+        and snapshot.embedded_chunk_count == snapshot.chunk_count
         and tuple(sorted(str(a.get("version", "")) for a in snapshot.acts))
         == EXPECTED_ACT_VERSIONS
     )
@@ -1468,6 +1568,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_prov.add_argument("--expect-error", action="store_true")
     p_prov.add_argument("--artifact", default=None)
     p_prov.set_defaults(handler=cmd_provision)
+
+    p_risk = sub.add_parser(
+        "classify-risk",
+        help="Drive MCP tool classify_ai_risk over Streamable HTTP.",
+    )
+    p_risk.add_argument("--run-id", required=True)
+    p_risk.add_argument("--use-case", required=True)
+    p_risk.add_argument(
+        "--expect-category",
+        choices=list(VALID_RISK_CATEGORIES),
+        default=None,
+    )
+    p_risk.add_argument("--expect-error", action="store_true")
+    p_risk.add_argument("--artifact", default=None)
+    p_risk.set_defaults(handler=cmd_classify_risk)
 
     p_chat = sub.add_parser(
         "chat",
