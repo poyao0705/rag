@@ -1,0 +1,99 @@
+---
+id: poteto-no-ts-comments
+language: TypeScript
+severity: error
+message: >-
+  Narrative/workaround comments and bare suppressions are banned. Rename or
+  refactor for clarity, encode the constraint as a type/test/lint, or provide
+  an explicit reason (`// @ts-expect-error -- reason`,
+  `// oxlint-disable-next-line rule -- reason`,
+  `// shortcut: limit, upgrade trigger`).
+ignores:
+  - "**/routeTree.gen.ts"
+  - "**/components/ui/**"
+  - "**/__fixtures__/**"
+rule:
+  all:
+    - kind: comment
+    - not:
+        any:
+          - regex: "^//(/|\\s*SPDX-License-Identifier:|\\s*https?://)"
+          - regex: "^/\\*\\s*SPDX-License-Identifier:"
+          - regex: "^//\\s*shortcut:\\s+\\S"
+          - regex: "^//\\s*@ts-expect-error\\s+--\\s+\\S"
+          - regex: "^//\\s*oxlint-disable-next-line\\s+\\S+\\s+--\\s+\\S"
+---
+id: poteto-no-direct-env-access-ts
+language: TypeScript
+severity: error
+message: >-
+  Direct environment reads are banned outside src/env.ts. Add a typed field to
+  env in src/env.ts and import { env } from "#/env" instead.
+ignores:
+  - "**/src/env.ts"
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - pattern: import.meta.env
+    - pattern: process.env
+---
+id: poteto-no-raw-use-effect-ts
+language: TypeScript
+severity: error
+message: >-
+  Raw useEffect is banned outside src/lib/hooks/ and src/integrations/. Derive
+  state during render, handle side effects in event handlers, use TanStack
+  Query for async data, useHydrated() / <ClientOnly> for hydration checks,
+  useSyncExternalStore for subscriptions, or isolate genuine DOM
+  synchronization in src/lib/hooks/.
+ignores:
+  - "**/lib/hooks/**"
+  - "**/integrations/**"
+  - "**/components/ui/**"
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - pattern: useEffect($$$)
+    - pattern: React.useEffect($$$)
+---
+id: poteto-no-timer-patches-ts
+language: TypeScript
+severity: error
+message: >-
+  Ad-hoc timer patches (setTimeout, requestAnimationFrame, requestIdleCallback)
+  are banned outside src/lib/ and src/integrations/. Fix the root state/event
+  flow or encapsulate timer lifecycle in src/lib/hooks/.
+ignores:
+  - "**/lib/**"
+  - "**/integrations/**"
+  - "**/components/ui/**"
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - pattern: setTimeout($$$)
+    - pattern: window.setTimeout($$$)
+    - pattern: requestAnimationFrame($$$)
+    - pattern: window.requestAnimationFrame($$$)
+    - pattern: requestIdleCallback($$$)
+    - pattern: window.requestIdleCallback($$$)
+---
+id: poteto-no-raw-fetch-in-ui-ts
+language: TypeScript
+severity: error
+message: >-
+  Direct fetch() and EventSource calls are banned outside src/lib/api/ and
+  src/server/. Add a Zod-validated client function in src/lib/api/ and call it
+  via TanStack Query or a dedicated hook.
+ignores:
+  - "**/lib/api/**"
+  - "**/server/**"
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - pattern: fetch($$$)
+    - pattern: window.fetch($$$)
+    - pattern: new EventSource($$$)

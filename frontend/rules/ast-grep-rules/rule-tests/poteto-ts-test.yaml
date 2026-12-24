@@ -1,0 +1,83 @@
+---
+id: poteto-no-ts-comments
+valid:
+  - |
+    // SPDX-License-Identifier: MIT
+    export const answer = 42;
+  - |
+    /// <reference types="vite/client" />
+  - |
+    // https://tanstack.com/start/latest
+    export const ok = true;
+  - |
+    // shortcut: 100-item in-memory cache; move to IndexedDB if corpus > 10k
+    export const cache = new Map<string, string>();
+  - |
+    // @ts-expect-error -- third-party library omits overload for ReadableStream
+    export const value = badCall();
+  - |
+    // oxlint-disable-next-line no-console -- CLI script prints diagnostics
+    console.log("ok");
+invalid:
+  - |
+    // explain what the next line does
+    export const x = 1;
+  - |
+    /* block workaround note */
+    export const x = 1;
+  - |
+    // @ts-ignore
+    export const x = 1;
+  - |
+    // @ts-expect-error
+    export const x = 1;
+  - |
+    // oxlint-disable-next-line no-console
+    console.log("ok");
+---
+id: poteto-no-direct-env-access-ts
+valid:
+  - |
+    import { env } from "#/env";
+    export const title = env.VITE_APP_TITLE;
+invalid:
+  - |
+    export const api = import.meta.env.VITE_API_URL;
+  - |
+    export const secret = process.env.OPENAI_API_KEY;
+---
+id: poteto-no-raw-use-effect-ts
+valid:
+  - |
+    import { useSyncExternalStore } from "react";
+    export const useClient = () => useSyncExternalStore(() => () => {}, () => true, () => false);
+invalid:
+  - |
+    useEffect(() => {
+      doThing();
+    }, []);
+  - |
+    React.useEffect(() => {}, []);
+---
+id: poteto-no-timer-patches-ts
+valid:
+  - |
+    export const delayMs = 250;
+invalid:
+  - |
+    setTimeout(() => run(), 50);
+  - |
+    window.requestAnimationFrame(() => scroll());
+  - |
+    requestIdleCallback(() => hydrate());
+---
+id: poteto-no-raw-fetch-in-ui-ts
+valid:
+  - |
+    import { streamChat } from "#/lib/api/chat";
+    export const run = () => streamChat("hello");
+invalid:
+  - |
+    const res = await fetch("/api/chats");
+  - |
+    const es = new EventSource("/api/events");

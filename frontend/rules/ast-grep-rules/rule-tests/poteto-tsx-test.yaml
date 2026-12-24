@@ -1,0 +1,75 @@
+---
+id: poteto-no-tsx-comments
+valid:
+  - |
+    // shortcut: temporary empty state until streaming endpoint ships
+    export function Chat() {
+      return <div />;
+    }
+  - |
+    // @ts-expect-error -- upstream prop union missing custom attribute
+    export const el = <div />;
+invalid:
+  - |
+    // render the chat list
+    export function Chat() {
+      return <div />;
+    }
+  - |
+    // @ts-ignore
+    export const el = <div />;
+---
+id: poteto-no-direct-env-access-tsx
+valid:
+  - |
+    import { env } from "#/env";
+    export function Header() {
+      return <h1>{env.VITE_APP_TITLE}</h1>;
+    }
+invalid:
+  - |
+    export function Header() {
+      return <h1>{import.meta.env.VITE_APP_TITLE}</h1>;
+    }
+---
+id: poteto-no-raw-use-effect-tsx
+valid:
+  - |
+    export function Counter({ count }: { count: number }) {
+      const doubled = count * 2;
+      return <span>{doubled}</span>;
+    }
+invalid:
+  - |
+    export function Panel() {
+      useEffect(() => {
+        sync();
+      }, []);
+      return <div />;
+    }
+---
+id: poteto-no-timer-patches-tsx
+valid:
+  - |
+    export function Button({ onClick }: { onClick: () => void }) {
+      return <button type="button" onClick={onClick}>Send</button>;
+    }
+invalid:
+  - |
+    export function AutoScroll() {
+      requestAnimationFrame(() => {});
+      return <div />;
+    }
+---
+id: poteto-no-raw-fetch-in-ui-tsx
+valid:
+  - |
+    export function Chat({ onSend }: { onSend: () => void }) {
+      return <button type="button" onClick={onSend}>Ask</button>;
+    }
+invalid:
+  - |
+    export function Chat() {
+      const send = () => fetch("/api/chats");
+      return <button type="button" onClick={send}>Ask</button>;
+    }
