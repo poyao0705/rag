@@ -7,7 +7,6 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
-from mcp.client.caching import CacheConfig
 from pydantic import ValidationError
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.decision import (
@@ -500,175 +499,6 @@ def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
     asyncio.run(_run())
 
 
-def test_mcp_lazy_reloads_empty_catalog_after_ingest(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    empty_catalog = CorpusCatalog(versions=(), chapters=())
-    captured_requests: list[RetrievalRequest] = []
-
-    class _FakeHybridRetriever:
-        def __init__(self, session: Any, embedder: Any) -> None:
-            pass
-
-        async def retrieve(self, request: RetrievalRequest) -> list[Any]:
-            captured_requests.append(request)
-            return []
-
-    monkeypatch.setattr(server_module, "HybridRetriever", _FakeHybridRetriever)
-
-    original_act = Act(
-        id=2,
-        version="original",
-        content_hash="def",
-        src_url="https://eur-lex.europa.eu/ai-act-orig",
-        celex_id="32024R1689",
-    )
-    recital = Provision(
-        id=99,
-        act_id=2,
-        eli_id="rct_7",
-        section_type="recital",
-        recital_number=7,
-        title="Recital 7",
-        content="Full text of Recital 7.",
-    )
-
-    executed_stmts: list[Any] = []
-    sessionmaker = _fake_sessionmaker(
-        [
-            _FakeResult(scalar_rows=[]),
-            _FakeResult(scalar_rows=[]),
-            _FakeResult(scalar_rows=["consolidated", "original"]),
-            _FakeResult(scalar_rows=[("I", "GENERAL PROVISIONS")]),
-            _FakeResult(first_row=(recital, original_act)),
-        ],
-        executed=executed_stmts,
-    )
-
-    @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_search_tool(empty_catalog))
-        server.add_tool(build_get_provision_tool(empty_catalog))
-        yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
-
-    test_server = FastMCP(
-        "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
-    )
-
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            await client.call_tool("search_ai_act", {"query": "prohibited"})
-            await client.call_tool("search_ai_act", {"query": "prohibited"})
-
-            tools = await client.list_tools()
-            search_tool = next(t for t in tools if t.name == "search_ai_act")
-            assert search_tool.input_schema["properties"]["document_version"]["anyOf"][
-                0
-            ]["enum"] == ["consolidated", "original"]
-            provision_tool = next(t for t in tools if t.name == "get_provision")
-            assert provision_tool.input_schema["properties"]["document_version"][
-                "anyOf"
-            ][0]["enum"] == ["consolidated", "original"]
-
-            recital_result = await client.call_tool(
-                "get_provision",
-                {"section_type": "recital", "number": "7"},
-            )
-            recital_data = recital_result.structured_content
-            assert recital_data is not None
-            assert recital_data["eli_id"] == "rct_7"
-            assert recital_data["citation"]["document_version"] == "original"
-
-    asyncio.run(_run())
-
-    assert [req.filters for req in captured_requests] == [
-        RetrievalFilters(document_version=None, include_original_recitals=False),
-        RetrievalFilters(
-            document_version="consolidated", include_original_recitals=True
-        ),
-    ]
-    provision_params = executed_stmts[-1].compile().params
-    assert provision_params == {"version_1": "original", "eli_id_1": "rct_7"}
-
-
-def test_mcp_get_provision_directly_triggers_lazy_catalog_reload() -> None:
-    empty_catalog = CorpusCatalog(versions=(), chapters=())
-    original_act = Act(
-        id=2,
-        version="original",
-        content_hash="def",
-        src_url="https://eur-lex.europa.eu/ai-act-orig",
-        celex_id="32024R1689",
-    )
-    recital = Provision(
-        id=99,
-        act_id=2,
-        eli_id="rct_7",
-        section_type="recital",
-        recital_number=7,
-        title="Recital 7",
-        content="Full text of Recital 7.",
-    )
-    executed_stmts: list[Any] = []
-    sessionmaker = _fake_sessionmaker(
-        [
-            _FakeResult(scalar_rows=["consolidated", "original"]),
-            _FakeResult(scalar_rows=[("I", "GENERAL PROVISIONS")]),
-            _FakeResult(first_row=(recital, original_act)),
-        ],
-        executed=executed_stmts,
-    )
-
-    @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(build_search_tool(empty_catalog))
-        server.add_tool(build_get_provision_tool(empty_catalog))
-        yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
-
-    test_server = FastMCP(
-        "test-eu-ai-act",
-        lifespan=test_lifespan,
-        on_duplicate="replace",
-        cache_ttl=60,
-    )
-
-    async def _run() -> None:
-        now = 1000.0
-        async with Client(
-            test_server,
-            cache=CacheConfig(clock=lambda: now),
-        ) as client:
-            initial_tools = await client.list_tools()
-            initial_provision = next(
-                t for t in initial_tools if t.name == "get_provision"
-            )
-            assert (
-                "enum"
-                not in initial_provision.input_schema["properties"]["document_version"][
-                    "anyOf"
-                ][0]
-            )
-
-            recital_result = await client.call_tool(
-                "get_provision",
-                {"section_type": "recital", "number": "7"},
-            )
-            recital_data = recital_result.structured_content
-            assert recital_data is not None
-            assert recital_data["eli_id"] == "rct_7"
-
-            tools = await client.list_tools()
-            provision_tool = next(t for t in tools if t.name == "get_provision")
-            assert provision_tool.input_schema["properties"]["document_version"][
-                "anyOf"
-            ][0]["enum"] == ["consolidated", "original"]
-
-    asyncio.run(_run())
-
-    provision_params = executed_stmts[-1].compile().params
-    assert provision_params == {"version_1": "original", "eli_id_1": "rct_7"}
-
-
 def test_mcp_tools_reject_uninitialized_server_state() -> None:
     catalog = CorpusCatalog(versions=("consolidated",), chapters=())
     test_server = FastMCP("test-uninitialized")
@@ -738,40 +568,6 @@ def _make_ready_risk_store() -> RiskReferenceStore:
     return RiskReferenceStore(version="consolidated", provisions=tuple(provisions))
 
 
-def _make_risk_db_rows() -> list[tuple[Provision, Act]]:
-    act = Act(
-        id=1,
-        version="consolidated",
-        content_hash="abc",
-        src_url="https://eur-lex.europa.eu/ai-act",
-        celex_id="02024R1689",
-    )
-    rows: list[tuple[Provision, Act]] = []
-    pid = 100
-    for eli_ids in RISK_TIER_ELI_IDS.values():
-        for eli_id in eli_ids:
-            is_annex = eli_id.startswith("anx_")
-            rows.append(
-                (
-                    Provision(
-                        id=pid,
-                        act_id=1,
-                        eli_id=eli_id,
-                        section_type="annex" if is_annex else "article",
-                        article_number=None
-                        if is_annex
-                        else eli_id.removeprefix("art_"),
-                        annex_number=eli_id.removeprefix("anx_") if is_annex else None,
-                        title=f"Title {eli_id}",
-                        content=f"Statutory text for {eli_id}.",
-                    ),
-                    act,
-                )
-            )
-            pid += 1
-    return rows
-
-
 class _StaticDecisionClient:
     def __init__(self, response: DecisionResponse) -> None:
         self.response = response
@@ -839,50 +635,8 @@ def test_mcp_classify_ai_risk_returns_classification_and_narrows_citations() -> 
     asyncio.run(_run())
 
 
-def test_mcp_classify_ai_risk_lazy_loads_store_and_reports_missing_provisions() -> None:
-    empty_catalog = CorpusCatalog(versions=(), chapters=())
+def test_mcp_classify_ai_risk_reports_missing_provisions() -> None:
     decision_model = _StaticDecisionClient(_high_risk_response())
-    sessionmaker = _fake_sessionmaker(
-        [
-            _FakeResult(scalar_rows=["consolidated", "original"]),
-            _FakeResult(scalar_rows=[("I", "GENERAL PROVISIONS")]),
-            _FakeResult(scalar_rows=_make_risk_db_rows()),
-        ]
-    )
-
-    @asynccontextmanager
-    async def test_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
-        server.add_tool(Tool.from_function(classify_ai_risk))
-        yield {
-            "state": _make_state(
-                empty_catalog,
-                sessionmaker=sessionmaker,
-                decision_model=decision_model,
-            )
-        }
-
-    test_server = FastMCP(
-        "test-eu-ai-act", lifespan=test_lifespan, on_duplicate="replace"
-    )
-
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            result = await client.call_tool(
-                "classify_ai_risk",
-                {"use_case": "AI recruitment CV screening system."},
-            )
-            data = result.structured_content
-            assert data is not None
-            assert data["category"] == "high_risk"
-            assert len(data["citations"]) == 2
-
-    asyncio.run(_run())
-
-    missing_sessionmaker = _fake_sessionmaker(
-        [
-            _FakeResult(scalar_rows=[]),
-        ]
-    )
     ready_catalog = CorpusCatalog(versions=("consolidated",), chapters=())
 
     @asynccontextmanager
@@ -893,7 +647,6 @@ def test_mcp_classify_ai_risk_lazy_loads_store_and_reports_missing_provisions() 
         yield {
             "state": _make_state(
                 ready_catalog,
-                sessionmaker=missing_sessionmaker,
                 decision_model=decision_model,
             )
         }
@@ -914,7 +667,8 @@ def test_mcp_classify_ai_risk_lazy_loads_store_and_reports_missing_provisions() 
 def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors() -> (
     None
 ):
-    empty_catalog = CorpusCatalog(versions=(), chapters=())
+    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
+    risk_store = _make_ready_risk_store()
     executed: list[Any] = []
     sessionmaker = _fake_sessionmaker([], executed=executed)
 
@@ -927,7 +681,11 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors()
     @asynccontextmanager
     async def blank_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
         server.add_tool(Tool.from_function(classify_ai_risk))
-        yield {"state": _make_state(empty_catalog, sessionmaker=sessionmaker)}
+        yield {
+            "state": _make_state(
+                catalog, sessionmaker=sessionmaker, risk_store=risk_store
+            )
+        }
 
     blank_server = FastMCP("test-eu-ai-act-blank", lifespan=blank_lifespan)
 
@@ -940,9 +698,6 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors()
 
     asyncio.run(_run_blank())
     assert executed == []
-
-    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
-    risk_store = _make_ready_risk_store()
 
     @asynccontextmanager
     async def error_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:

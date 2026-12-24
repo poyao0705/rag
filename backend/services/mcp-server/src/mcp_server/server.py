@@ -1,14 +1,12 @@
 import argparse
-import asyncio
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Annotated, Self
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
-from mcp import types as mcp_types
 from openai import AsyncOpenAI
 from pydantic import Field, StringConstraints
 from pydantic_ai.models.openai_decisions import OpenAIDecisionsModel
@@ -52,49 +50,19 @@ DEFAULT_SEARCH_TOP_K = 10
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
-@dataclass
+@dataclass(frozen=True)
 class ServerState:
     catalog: CorpusCatalog
     sessionmaker: SessionFactory
     embedder: QueryEmbedder
     decision_model: DecisionClient
-    risk_store: RiskReferenceStore = field(default_factory=RiskReferenceStore)
-    catalog_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-    async def ensure_risk_store(self) -> RiskReferenceStore:
-        if self.risk_store.is_ready:
-            return self.risk_store
-        async with self.catalog_lock:
-            if self.risk_store.is_ready:
-                return self.risk_store
-            if self.catalog.default_version is None:
-                return self.risk_store
-            async with self.sessionmaker() as session:
-                self.risk_store = await load_risk_reference_store(
-                    session, self.catalog.default_version
-                )
-            return self.risk_store
+    risk_store: RiskReferenceStore
 
     @classmethod
-    async def from_context(cls, ctx: Context) -> Self:
+    def from_context(cls, ctx: Context) -> Self:
         state = ctx.lifespan_context.get("state")
         if not isinstance(state, cls):
             raise ToolError("MCP server state is not initialized.")
-        if state.catalog.versions:
-            return state
-
-        reloaded_catalog = False
-        async with state.catalog_lock:
-            if state.catalog.versions:
-                return state
-            async with state.sessionmaker() as session:
-                reloaded = await load_corpus_catalog(session)
-            if reloaded.versions:
-                state.catalog = reloaded
-                register_tools(ctx.fastmcp, reloaded)
-                reloaded_catalog = True
-        if reloaded_catalog:
-            await ctx.send_notification(mcp_types.ToolListChangedNotification())
         return state
 
 
@@ -106,7 +74,7 @@ async def search_ai_act(
     chapter_number: str | None = None,
 ) -> list[RetrievedChunk]:
     """Search the EU AI Act."""
-    state = await ServerState.from_context(ctx)
+    state = ServerState.from_context(ctx)
     filters = state.catalog.resolve_search_filters(
         document_version=document_version,
         section_type=section_type,
@@ -137,7 +105,7 @@ async def get_provision(
     document_version: str | None = None,
 ) -> ProvisionDocument:
     """Fetch a single EU AI Act provision by type and number."""
-    state = await ServerState.from_context(ctx)
+    state = ServerState.from_context(ctx)
     target_version = state.catalog.resolve_provision_version(
         section_type=section_type,
         document_version=document_version,
@@ -224,9 +192,8 @@ async def classify_ai_risk(
     category, calibrated confidence score, tier probabilities, and supporting
     legislative citations.
     """
-    state = await ServerState.from_context(ctx)
-    risk_store = await state.ensure_risk_store()
-    return await classify_use_case(use_case, risk_store, state.decision_model)
+    state = ServerState.from_context(ctx)
+    return await classify_use_case(use_case, state.risk_store, state.decision_model)
 
 
 def build_search_tool(catalog: CorpusCatalog) -> Tool:
@@ -271,9 +238,18 @@ async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerSta
 
         async with sessionmaker() as session:
             catalog = await load_corpus_catalog(session)
+            if not catalog.versions:
+                raise RuntimeError(
+                    "Corpus catalog is empty; run ingestion before starting the MCP server."
+                )
             risk_store = await load_risk_reference_store(
                 session, catalog.default_version
             )
+            if not risk_store.is_ready:
+                missing = ", ".join(risk_store.missing_eli_ids)
+                raise RuntimeError(
+                    f"Risk reference provisions missing from corpus: {missing}."
+                )
 
         register_tools(server, catalog)
 
@@ -294,7 +270,6 @@ async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerSta
 mcp = FastMCP(
     "eu-ai-act",
     lifespan=server_lifespan,
-    on_duplicate="replace",
     cache_ttl=settings.mcp_tools_cache_ttl,
 )
 
