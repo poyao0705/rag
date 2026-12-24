@@ -18,9 +18,9 @@ NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 UrlPath = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^/")]
 
 _ENV_FILES = (
-    ("../../.env.testing", "../.env.testing", ".env.testing")
+    ("../../../.env.testing", "../../.env.testing", "../.env.testing", ".env.testing")
     if os.getenv("ENV_ID") == "testing"
-    else ("../../.env", "../.env", ".env")
+    else ("../../../.env", "../../.env", "../.env", ".env")
 )
 
 
