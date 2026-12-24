@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  qa:
+  backend:
     runs-on: ubuntu-latest
     services:
       paradedb:
@@ -31,14 +31,29 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - name: Sync dependencies
-        run: uv sync --frozen
+      - name: Sync backend dependencies
+        run: uv --directory backend sync --frozen
       - name: Run database migrations
         env:
           ENV_ID: testing
-        run: uv --directory migrations run alembic upgrade head
-      - name: Run canonical QA checks
+        run: uv --directory backend/migrations run alembic upgrade head
+      - name: Run backend QA checks
         env:
           ENV_ID: testing
           REQUIRE_PARADEDB: "1"
-        run: ./scripts/check.sh
+        run: ./backend/scripts/check.sh
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.21.2
+        with:
+          working-directory: frontend
+          node-version: "24"
+          cache: true
+      - name: Run frontend QA checks
+        run: ./frontend/scripts/check.sh
