@@ -1,6 +1,7 @@
+import type { UIMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { injectCitationTags } from "#/lib/citations";
+import { getMessageText, injectCitationTags } from "#/lib/citations";
 
 describe("injectCitationTags", () => {
   it("rewrites valid positive citation tags in prose", () => {
@@ -30,5 +31,37 @@ describe("injectCitationTags", () => {
   it("ignores unclosed streaming code fences and invalid citation ids", () => {
     expect(injectCitationTags("Bad [cite:0] and [cite:abc]")).toBe("Bad [cite:0] and [cite:abc]");
     expect(injectCitationTags("```md\nStreaming [cite:42]")).toBe("```md\nStreaming [cite:42]");
+  });
+});
+
+describe("getMessageText", () => {
+  it("drops text streamed before data-model-response-rejected", () => {
+    const message: UIMessage = {
+      id: "msg-1",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Bad [cite:999]." },
+        {
+          type: "data-model-response-rejected",
+          data: { run_step: 2, attempt: 1, outcome: "retried", cause: "model_retry" },
+        },
+        { type: "text", text: "Good [cite:5]." },
+      ],
+    };
+
+    expect(getMessageText(message)).toBe("Good [cite:5].");
+  });
+
+  it("joins all text parts when no rejection occurred", () => {
+    const message: UIMessage = {
+      id: "msg-1",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Part one. " },
+        { type: "text", text: "Part two." },
+      ],
+    };
+
+    expect(getMessageText(message)).toBe("Part one. Part two.");
   });
 });

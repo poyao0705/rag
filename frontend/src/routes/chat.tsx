@@ -30,12 +30,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "#/components/ui/message-scroller";
-import {
-  extractRetrievedProvisionIds,
-  extractTraceSteps,
-  getMessageText,
-} from "#/lib/api/chat-trace";
-import { injectCitationTags } from "#/lib/citations";
+import { getMessageText, injectCitationTags } from "#/lib/citations";
 
 export const Route = createFileRoute("/chat")({
   component: Chat,
@@ -141,23 +136,17 @@ function Chat() {
   const isBusy = status === "submitted" || status === "streaming";
   const showPendingIndicator = status === "submitted" && messages.at(-1)?.role !== "assistant";
 
-  const retrievedProvisionIds = useMemo(() => extractRetrievedProvisionIds(messages), [messages]);
-
   const markdownComponents = useMemo<CitationTagComponents>(
     () => ({
       "cite-ref": ({ provision }) => {
         const provisionId = provision ? Number(provision) : Number.NaN;
-        if (
-          !Number.isInteger(provisionId) ||
-          provisionId <= 0 ||
-          !retrievedProvisionIds.has(provisionId)
-        ) {
+        if (!Number.isInteger(provisionId) || provisionId <= 0) {
           return null;
         }
         return <CitationButton provisionId={provisionId} onSelect={setSelectedProvisionId} />;
       },
     }),
-    [retrievedProvisionIds],
+    [],
   );
 
   return (
@@ -224,14 +213,14 @@ function Chat() {
                       }
 
                       const isMessageStreaming = isBusy && index === messages.length - 1;
-                      const traceSteps = extractTraceSteps(message, isMessageStreaming);
 
                       return (
                         <MessageScrollerItem key={message.id} messageId={message.id}>
                           <Message>
                             <MessageContent className="gap-3">
                               <ChainOfThought
-                                steps={traceSteps}
+                                parts={message.parts}
+                                isStreaming={isMessageStreaming}
                                 isRunning={isMessageStreaming && text.length === 0}
                               />
                               {text ? (

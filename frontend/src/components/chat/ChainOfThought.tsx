@@ -1,38 +1,43 @@
+import {
+  getToolOrDynamicToolName,
+  isReasoningUIPart,
+  isToolUIPart,
+  type DynamicToolUIPart,
+  type ReasoningUIPart,
+  type ToolUIPart,
+  type UIMessage,
+} from "ai";
 import { CircleAlertIcon, CircleCheckIcon, LoaderCircleIcon, WrenchIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { Badge } from "#/components/ui/badge";
 import {
   Trace,
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
-  TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle,
 } from "#/components/ui/trace";
-import type {
-  TraceStep,
-  TraceStepDetail,
-  TraceStepKind,
-  TraceStepStatus,
-} from "#/lib/api/chat-trace";
 
-function toLineStatus(status: TraceStepStatus): "running" | "error" | undefined {
+type ToolPart = ToolUIPart | DynamicToolUIPart;
+type StepStatus = "running" | "error" | "complete";
+
+function getToolStatus(part: ToolPart, isStreaming: boolean): StepStatus {
+  if (part.state === "output-available") {
+    return "complete";
+  }
+  if (part.state === "output-error" || part.state === "output-denied" || !isStreaming) {
+    return "error";
+  }
+  return "running";
+}
+
+function toLineStatus(status: StepStatus): "running" | "error" | undefined {
   return status === "complete" ? undefined : status;
 }
 
-function StepKindIcon({ kind }: { kind: TraceStepKind }) {
-  switch (kind) {
-    case "tool":
-      return <WrenchIcon />;
-    case "reasoning":
-      return <CircleCheckIcon />;
-  }
-}
-
-function StatusIcon({ status, fallback }: { status: TraceStepStatus; fallback?: ReactNode }) {
+function StatusIcon({ status, fallback }: { status: StepStatus; fallback?: ReactNode }) {
   if (status === "running") {
     return <LoaderCircleIcon className="animate-spin" />;
   }
@@ -42,37 +47,19 @@ function StatusIcon({ status, fallback }: { status: TraceStepStatus; fallback?: 
   return fallback ?? <CircleCheckIcon />;
 }
 
-function StepDetailContent({ detail }: { detail: TraceStepDetail }) {
-  switch (detail.kind) {
-    case "error":
-      return <p className="m-0 text-xs text-destructive">{detail.message}</p>;
-    case "reasoning":
-      return <p className="m-0 whitespace-pre-wrap text-xs">{detail.text}</p>;
-    case "badges":
-      return (
-        <div className="flex flex-wrap gap-1.5">
-          {detail.badges.map((badge) => (
-            <Badge key={badge.key} variant="secondary">
-              {badge.label}
-            </Badge>
-          ))}
-        </div>
-      );
-  }
-}
-
-function TraceStepRow({ step }: { step: TraceStep }) {
+function ToolRow({ part, isStreaming }: { part: ToolPart; isStreaming: boolean }) {
+  const status = getToolStatus(part, isStreaming);
+  const verb = status === "running" ? "Running" : status === "error" ? "Failed to run" : "Ran";
   const line = (
-    <TraceLine status={toLineStatus(step.status)}>
+    <TraceLine status={toLineStatus(status)}>
       <TraceIcon>
-        <StatusIcon status={step.status} fallback={<StepKindIcon kind={step.kind} />} />
+        <StatusIcon status={status} fallback={<WrenchIcon />} />
       </TraceIcon>
-      <TraceTitle>{step.title}</TraceTitle>
-      {step.description ? <TraceDescription>{step.description}</TraceDescription> : null}
+      <TraceTitle>{`${verb} ${getToolOrDynamicToolName(part)}`}</TraceTitle>
     </TraceLine>
   );
 
-  if (!step.detail) {
+  if (part.state !== "output-error") {
     return line;
   }
 
@@ -80,27 +67,60 @@ function TraceStepRow({ step }: { step: TraceStep }) {
     <TraceCollapsible>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
-        <StepDetailContent detail={step.detail} />
+        <p className="m-0 text-xs text-destructive">{part.errorText}</p>
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
+
+function ReasoningRow({ part, isStreaming }: { part: ReasoningUIPart; isStreaming: boolean }) {
+  const running = isStreaming && part.state === "streaming";
+  const status: StepStatus = running ? "running" : "complete";
+  const line = (
+    <TraceLine status={toLineStatus(status)}>
+      <TraceIcon>
+        <StatusIcon status={status} />
+      </TraceIcon>
+      <TraceTitle>{running ? "Thinking" : "Thought"}</TraceTitle>
+    </TraceLine>
+  );
+
+  if (part.text.length === 0) {
+    return line;
+  }
+
+  return (
+    <TraceCollapsible>
+      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <p className="m-0 whitespace-pre-wrap text-xs">{part.text}</p>
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
 }
 
 export function ChainOfThought({
-  steps,
+  parts,
+  isStreaming,
   isRunning,
 }: {
-  steps: readonly TraceStep[];
+  parts: UIMessage["parts"];
+  isStreaming: boolean;
   isRunning: boolean;
 }) {
   const [open, setOpen] = useState<boolean>();
+  const steps = parts.filter(
+    (part): part is ToolPart | ReasoningUIPart => isToolUIPart(part) || isReasoningUIPart(part),
+  );
 
   if (steps.length === 0) {
     return null;
   }
 
-  const hasError = steps.some((step) => step.status === "error");
-  const summaryStatus: TraceStepStatus = isRunning ? "running" : hasError ? "error" : "complete";
+  const hasError = steps.some(
+    (part) => isToolUIPart(part) && getToolStatus(part, isStreaming) === "error",
+  );
+  const summaryStatus: StepStatus = isRunning ? "running" : hasError ? "error" : "complete";
   const summaryTitle = isRunning
     ? "Researching EU AI Act"
     : `Researched in ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
@@ -118,9 +138,13 @@ export function ChainOfThought({
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <Trace>
-            {steps.map((step) => (
-              <TraceStepRow key={step.id} step={step} />
-            ))}
+            {steps.map((part, index) =>
+              isToolUIPart(part) ? (
+                <ToolRow key={part.toolCallId} part={part} isStreaming={isStreaming} />
+              ) : (
+                <ReasoningRow key={`reasoning-${index}`} part={part} isStreaming={isStreaming} />
+              ),
+            )}
           </Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>

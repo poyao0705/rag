@@ -1,6 +1,6 @@
 import re
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 import structlog
 from fastmcp import FastMCP
@@ -10,12 +10,10 @@ from mcp.client.caching import CacheConfig
 from openai import AsyncOpenAI
 from pydantic import ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext, ToolReturn, UsageLimits
-from pydantic_ai.mcp import MCPToolset
+from pydantic_ai.mcp import CallToolFunc, MCPToolset, ToolResult
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.toolsets import ToolsetTool
-from pydantic_ai.ui.vercel_ai.response_types import DataChunk
 
 from rag_core.config import settings
 from rag_core.documents.schemas import Citation
@@ -85,42 +83,6 @@ def extract_citations(payload: object) -> list[Citation]:
     return citations
 
 
-def _dedupe_citations(citations: list[Citation]) -> list[Citation]:
-    return list({citation.provision_id: citation for citation in citations}.values())
-
-
-def _attach_citations_chunk(
-    result: object,
-    tool_call_id: str | None,
-    citations: list[Citation],
-) -> object:
-    unique = _dedupe_citations(citations)
-    if not unique:
-        return result
-
-    chunk = DataChunk(
-        type="data-citations",
-        id=tool_call_id,
-        data=[citation.model_dump(mode="json") for citation in unique],
-    )
-    if isinstance(result, ToolReturn):
-        existing = result.metadata
-        if isinstance(existing, dict):
-            logger.debug(
-                "skip_data_citations_for_dict_metadata",
-                tool_call_id=tool_call_id,
-            )
-            return result
-        if existing is None:
-            merged: object = [chunk]
-        elif isinstance(existing, list | tuple):
-            merged = [*existing, chunk]
-        else:
-            merged = [existing, chunk]
-        return replace(result, metadata=merged)
-    return ToolReturn(return_value=result, metadata=[chunk])
-
-
 def _summarize_output(result: object, citations: list[Citation]) -> str:
     if isinstance(result, ToolReturn):
         result = result.return_value
@@ -130,63 +92,61 @@ def _summarize_output(result: object, citations: list[Citation]) -> str:
     return str(result)[:200]
 
 
-class CitationMCPToolset(MCPToolset[AgentDeps]):
-    async def call_tool(
-        self,
-        name: str,
-        tool_args: dict[str, object],
-        ctx: RunContext[AgentDeps],
-        tool: ToolsetTool[AgentDeps],
-    ) -> object:
-        start = time.perf_counter()
-        try:
-            result = await super().call_tool(name, tool_args, ctx, tool)
-        except Exception as exc:
-            latency_ms = round((time.perf_counter() - start) * 1000, 2)
-            summary = f"{type(exc).__name__}: {str(exc)[:200]}"
-            ctx.deps.traces.append(
-                ToolTrace(
-                    tool_name=name,
-                    args=tool_args,
-                    status="error",
-                    latency_ms=latency_ms,
-                    output_summary=summary,
-                )
-            )
-            logger.warning(
-                "mcp_tool_call",
-                tool=name,
-                args=tool_args,
-                status="error",
-                latency_ms=latency_ms,
-                error=summary,
-            )
-            raise
-
+async def process_mcp_tool_call(
+    ctx: RunContext[AgentDeps],
+    call_tool: CallToolFunc,
+    name: str,
+    tool_args: dict[str, object],
+) -> ToolResult:
+    start = time.perf_counter()
+    try:
+        result = await call_tool(name, tool_args)
+    except Exception as exc:
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        citations = extract_citations(result)
-        for citation in citations:
-            ctx.deps.retrieved_citations[citation.provision_id] = citation
-
-        summary = _summarize_output(result, citations)
+        summary = f"{type(exc).__name__}: {str(exc)[:200]}"
         ctx.deps.traces.append(
             ToolTrace(
                 tool_name=name,
                 args=tool_args,
-                status="ok",
+                status="error",
                 latency_ms=latency_ms,
                 output_summary=summary,
             )
         )
-        logger.info(
+        logger.warning(
             "mcp_tool_call",
             tool=name,
+            args=tool_args,
+            status="error",
+            latency_ms=latency_ms,
+            error=summary,
+        )
+        raise
+
+    latency_ms = round((time.perf_counter() - start) * 1000, 2)
+    citations = extract_citations(result)
+    for citation in citations:
+        ctx.deps.retrieved_citations[citation.provision_id] = citation
+
+    summary = _summarize_output(result, citations)
+    ctx.deps.traces.append(
+        ToolTrace(
+            tool_name=name,
             args=tool_args,
             status="ok",
             latency_ms=latency_ms,
             output_summary=summary,
         )
-        return _attach_citations_chunk(result, ctx.tool_call_id, citations)
+    )
+    logger.info(
+        "mcp_tool_call",
+        tool=name,
+        args=tool_args,
+        status="ok",
+        latency_ms=latency_ms,
+        output_summary=summary,
+    )
+    return result
 
 
 def create_mcp_toolset(
@@ -200,8 +160,9 @@ def create_mcp_toolset(
         init_timeout=DEFAULT_MCP_INIT_TIMEOUT,
         timeout=DEFAULT_MCP_READ_TIMEOUT,
     )
-    return CitationMCPToolset(
+    return MCPToolset(
         client,
+        process_tool_call=process_mcp_tool_call,
         tool_error_behavior="retry",
         max_retries=settings.mcp_max_retries,
         cache_tools=False,
