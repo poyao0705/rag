@@ -133,3 +133,22 @@ def test_hybrid_retriever_rejects_non_positive_rank_constant(
 def test_hybrid_retriever_requires_session_and_embedder_without_branches() -> None:
     with pytest.raises(ValueError, match="session is required"):
         HybridRetriever()
+
+
+def test_hybrid_retriever_embeds_query_before_touching_db_session() -> None:
+    events: list[str] = []
+
+    class _TrackingBranch:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def retrieve(self, request: RetrievalRequest) -> list[RetrievedChunk]:
+            events.append(self.name)
+            return []
+
+    retriever = HybridRetriever(
+        bm25=_TrackingBranch("bm25"),
+        vector=_TrackingBranch("vector"),
+    )
+    asyncio.run(retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=5)))
+    assert events == ["vector", "bm25"]

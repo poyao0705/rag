@@ -148,8 +148,8 @@ class HybridRetriever:
         )
         branch_request = request.model_copy(update={"top_k": branch_k})
 
-        bm25_results = await self.bm25.retrieve(branch_request)
         vector_results = await self.vector.retrieve(branch_request)
+        bm25_results = await self.bm25.retrieve(branch_request)
 
         fused = reciprocal_rank_fusion(
             [bm25_results, vector_results],
