@@ -52,20 +52,27 @@ def _build_fake_mcp() -> FastMCP:
 
     @mcp.tool
     def search_ai_act(query: str) -> list[RetrievedChunk]:
+        citation = Citation(
+            provision_id=42,
+            document_version="consolidated",
+            section_type="article",
+            article_number="5",
+            title="Prohibited AI practices",
+            src_url="https://eur-lex.europa.eu/example",
+        )
         return [
             RetrievedChunk(
                 chunk_id=1,
                 score=0.95,
                 content="Social scoring is prohibited.",
-                citation=Citation(
-                    provision_id=42,
-                    document_version="consolidated",
-                    section_type="article",
-                    article_number="5",
-                    title="Prohibited AI practices",
-                    src_url="https://eur-lex.europa.eu/example",
-                ),
-            )
+                citation=citation,
+            ),
+            RetrievedChunk(
+                chunk_id=2,
+                score=0.91,
+                content="Duplicate provision chunk.",
+                citation=citation,
+            ),
         ]
 
     @mcp.tool
@@ -277,6 +284,155 @@ def test_chats_endpoint_streams_verified_response() -> None:
             if event.get("type") == "text-delta":
                 deltas.append(event["delta"])
         assert "".join(deltas) == "Prohibited [cite:42]."
+
+    asyncio.run(_run())
+
+
+def test_chats_endpoint_streams_deduped_data_citations_and_omits_when_empty() -> None:
+    payload = {
+        "trigger": "submit-message",
+        "id": "chat-2",
+        "messages": [
+            {
+                "id": "m1",
+                "role": "user",
+                "parts": [{"type": "text", "text": "Check Article 5"}],
+            }
+        ],
+    }
+
+    async def _run() -> None:
+        toolset = create_mcp_toolset(_build_fake_mcp())
+        async with toolset:
+            app.dependency_overrides[get_agent_model] = lambda: TestModel(
+                call_tools=["search_ai_act", "get_provision"],
+                custom_output_text="Prohibited [cite:42].",
+            )
+            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+            try:
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as client:
+                    response = await client.post("/api/chats", json=payload)
+            finally:
+                app.dependency_overrides.pop(get_agent_model, None)
+                app.dependency_overrides.pop(get_mcp_toolset, None)
+
+        assert response.status_code == 200
+        events: list[dict[str, Any]] = []
+        for line in response.text.splitlines():
+            if not line.startswith("data: "):
+                continue
+            raw_event = line.removeprefix("data: ")
+            if raw_event == "[DONE]":
+                continue
+            events.append(json.loads(raw_event))
+
+        tool_calls_by_name = {
+            event["toolName"]: event["toolCallId"]
+            for event in events
+            if event.get("type") == "tool-input-available"
+        }
+        citation_events = [
+            event for event in events if event.get("type") == "data-citations"
+        ]
+
+        assert len(citation_events) == 1
+        assert citation_events[0]["id"] == tool_calls_by_name["search_ai_act"]
+        assert citation_events[0]["data"] == [
+            {
+                "provision_id": 42,
+                "document_version": "consolidated",
+                "section_type": "article",
+                "article_number": "5",
+                "annex_number": None,
+                "recital_number": None,
+                "chapter_number": None,
+                "title": "Prohibited AI practices",
+                "src_url": "https://eur-lex.europa.eu/example",
+            }
+        ]
+
+    asyncio.run(_run())
+
+
+def test_chats_endpoint_accepts_prior_turn_data_citations_in_history() -> None:
+    citation_payload = {
+        "provision_id": 42,
+        "document_version": "consolidated",
+        "section_type": "article",
+        "article_number": "5",
+        "annex_number": None,
+        "recital_number": None,
+        "chapter_number": None,
+        "title": "Prohibited AI practices",
+        "src_url": "https://eur-lex.europa.eu/example",
+    }
+    payload = {
+        "trigger": "submit-message",
+        "id": "chat-3",
+        "messages": [
+            {
+                "id": "m1",
+                "role": "user",
+                "parts": [{"type": "text", "text": "What is prohibited?"}],
+            },
+            {
+                "id": "m2",
+                "role": "assistant",
+                "parts": [
+                    {
+                        "type": "dynamic-tool",
+                        "toolName": "search_ai_act",
+                        "toolCallId": "call_1",
+                        "state": "output-available",
+                        "input": {"query": "prohibited"},
+                        "output": [{"citation": citation_payload}],
+                    },
+                    {
+                        "type": "data-citations",
+                        "id": "call_1",
+                        "data": [citation_payload],
+                    },
+                    {"type": "text", "text": "Prohibited [cite:42]."},
+                ],
+            },
+            {
+                "id": "m3",
+                "role": "user",
+                "parts": [{"type": "text", "text": "Summarize that"}],
+            },
+        ],
+    }
+
+    async def _run() -> None:
+        toolset = create_mcp_toolset(_build_fake_mcp())
+        async with toolset:
+            app.dependency_overrides[get_agent_model] = lambda: TestModel(
+                call_tools=[],
+                custom_output_text="Summary [cite:42].",
+            )
+            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+            try:
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as client:
+                    response = await client.post("/api/chats", json=payload)
+            finally:
+                app.dependency_overrides.pop(get_agent_model, None)
+                app.dependency_overrides.pop(get_mcp_toolset, None)
+
+        assert response.status_code == 200
+        deltas = [
+            json.loads(line.removeprefix("data: "))["delta"]
+            for line in response.text.splitlines()
+            if line.startswith("data: ")
+            and line != "data: [DONE]"
+            and json.loads(line.removeprefix("data: ")).get("type") == "text-delta"
+        ]
+        assert "".join(deltas) == "Summary [cite:42]."
 
     asyncio.run(_run())
 

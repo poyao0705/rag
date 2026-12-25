@@ -3,7 +3,13 @@ import asyncio
 import pytest
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic_ai import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai import (
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturn,
+)
 from pydantic_ai.messages import (
     ModelRequest,
     ToolReturnPart,
@@ -11,6 +17,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.ui.vercel_ai.response_types import DataChunk
 
 from rag_core.config import settings
 from rag_core.documents.retrieval.contracts import RetrievedChunk
@@ -18,6 +25,7 @@ from rag_core.documents.schemas import Citation, ProvisionDocument
 from web_api.agents.agent import (
     DEFAULT_USAGE_LIMITS,
     AgentDeps,
+    _attach_citations_chunk,
     agent,
     create_agent_model,
     create_agent_openai_client,
@@ -337,3 +345,28 @@ def test_verify_citations_allows_prior_turn_classify_ai_risk_history() -> None:
     output, deps = asyncio.run(run())
     assert output == "Still high-risk [cite:101] and [cite:102]."
     assert {101, 102}.issubset(deps.retrieved_citations)
+
+
+def test_attach_citations_chunk_preserves_existing_tool_return_metadata() -> None:
+    existing_chunk = DataChunk(type="data-custom", id="c1", data={"ok": True})
+    original = ToolReturn(
+        return_value={"citation": _citation(42, "5").model_dump()},
+        content=["extra"],
+        metadata=[existing_chunk],
+    )
+
+    wrapped = _attach_citations_chunk(
+        original, "call-42", [_citation(42, "5"), _citation(42, "5")]
+    )
+
+    assert isinstance(wrapped, ToolReturn)
+    assert wrapped.return_value == original.return_value
+    assert wrapped.content == ["extra"]
+    assert isinstance(wrapped.metadata, list)
+    assert len(wrapped.metadata) == 2
+    assert wrapped.metadata[0] == existing_chunk
+    assert wrapped.metadata[1] == DataChunk(
+        type="data-citations",
+        id="call-42",
+        data=[_citation(42, "5").model_dump(mode="json")],
+    )
