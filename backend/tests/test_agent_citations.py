@@ -19,8 +19,9 @@ from web_api.agents.agent import (
     DEFAULT_USAGE_LIMITS,
     AgentDeps,
     agent,
+    create_agent_model,
+    create_agent_openai_client,
     create_mcp_toolset,
-    model,
 )
 
 
@@ -250,9 +251,16 @@ def test_verify_citations_retries_on_malformed_cite_tags(bad_output: str) -> Non
 
 
 def test_agent_model_configures_bounded_timeout_and_retries() -> None:
-    assert model.model_name == settings.agent_model
-    assert model.client.timeout == settings.agent_openai_timeout
-    assert model.client.max_retries == settings.agent_openai_max_retries
+    async def _run() -> None:
+        async with create_agent_openai_client() as openai_client:
+            configured_model = create_agent_model(openai_client)
+            assert configured_model.model_name == settings.agent_model
+            assert configured_model.client.timeout == settings.agent_openai_timeout
+            assert (
+                configured_model.client.max_retries == settings.agent_openai_max_retries
+            )
+
+    asyncio.run(_run())
     assert DEFAULT_USAGE_LIMITS.tool_calls_limit == settings.agent_tool_calls_limit
     toolset = create_mcp_toolset(_build_fake_mcp())
     assert toolset.max_retries == settings.mcp_max_retries

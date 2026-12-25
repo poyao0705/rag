@@ -169,19 +169,22 @@ def create_mcp_toolset(
     )
 
 
-model = OpenAIResponsesModel(
-    settings.agent_model,
-    provider=OpenAIProvider(
-        openai_client=AsyncOpenAI(
-            api_key=settings.openai_api_key.get_secret_value(),
-            timeout=settings.agent_openai_timeout,
-            max_retries=settings.agent_openai_max_retries,
-        )
-    ),
-)
+def create_agent_openai_client() -> AsyncOpenAI:
+    return AsyncOpenAI(
+        api_key=settings.openai_api_key.get_secret_value(),
+        timeout=settings.agent_openai_timeout,
+        max_retries=settings.agent_openai_max_retries,
+    )
+
+
+def create_agent_model(openai_client: AsyncOpenAI) -> OpenAIResponsesModel:
+    return OpenAIResponsesModel(
+        settings.agent_model,
+        provider=OpenAIProvider(openai_client=openai_client),
+    )
+
 
 agent = Agent(
-    model=model,
     deps_type=AgentDeps,
     instructions=SYSTEM_INSTRUCTIONS,
 )

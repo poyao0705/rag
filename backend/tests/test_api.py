@@ -15,8 +15,8 @@ from rag_core.config import Settings
 from rag_core.documents.models import Act, Provision
 from rag_core.documents.retrieval.contracts import RetrievedChunk
 from rag_core.documents.schemas import Citation
-from web_api.agents.agent import agent, create_mcp_toolset
-from web_api.deps import get_db_session, get_mcp_toolset
+from web_api.agents.agent import create_mcp_toolset
+from web_api.deps import get_agent_model, get_db_session, get_mcp_toolset
 from web_api.main import app
 
 
@@ -249,20 +249,19 @@ def test_chats_endpoint_streams_verified_response() -> None:
     async def _run() -> None:
         toolset = create_mcp_toolset(_build_fake_mcp())
         async with toolset:
+            app.dependency_overrides[get_agent_model] = lambda: TestModel(
+                call_tools=["search_ai_act"],
+                custom_output_text="Prohibited [cite:42].",
+            )
             app.dependency_overrides[get_mcp_toolset] = lambda: toolset
             try:
-                with agent.override(
-                    model=TestModel(
-                        call_tools=["search_ai_act"],
-                        custom_output_text="Prohibited [cite:42].",
-                    )
-                ):
-                    transport = httpx.ASGITransport(app=app)
-                    async with httpx.AsyncClient(
-                        transport=transport, base_url="http://test"
-                    ) as client:
-                        response = await client.post("/api/chats", json=payload)
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as client:
+                    response = await client.post("/api/chats", json=payload)
             finally:
+                app.dependency_overrides.pop(get_agent_model, None)
                 app.dependency_overrides.pop(get_mcp_toolset, None)
 
         assert response.status_code == 200
