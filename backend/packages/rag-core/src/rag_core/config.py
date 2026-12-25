@@ -58,7 +58,8 @@ class Settings(BaseSettings):
 
 
 settings = Settings.model_validate({})
-os.environ.setdefault(
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    settings.otel_exporter_otlp_endpoint,
-)
+if settings.env_id != "testing" and settings.otel_exporter_otlp_endpoint:
+    os.environ.setdefault(
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        settings.otel_exporter_otlp_endpoint,
+    )

@@ -19,13 +19,14 @@ from web_api.routers import api
 
 logger = structlog.get_logger()
 
-logfire.configure(
-    send_to_logfire=False,
-    metrics=False,
-    environment=settings.env_id,
-)
-logfire.instrument_pydantic_ai()
-logfire.instrument_httpx(capture_all=settings.otel_capture_http_bodies)
+if settings.env_id != "testing" and settings.otel_exporter_otlp_endpoint:
+    logfire.configure(
+        send_to_logfire=False,
+        metrics=False,
+        environment=settings.env_id,
+    )
+    logfire.instrument_pydantic_ai()
+    logfire.instrument_httpx(capture_all=settings.otel_capture_http_bodies)
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(api.router)
