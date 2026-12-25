@@ -272,3 +272,52 @@ export function extractTraceSteps(message: UIMessage, isStreaming: boolean): Tra
   }
   return steps;
 }
+
+export function getMessageText(message: UIMessage): string {
+  let startIndex = 0;
+  for (let i = message.parts.length - 1; i >= 0; i -= 1) {
+    if (message.parts[i]?.type === "data-model-response-rejected") {
+      startIndex = i + 1;
+      break;
+    }
+  }
+  return message.parts
+    .slice(startIndex)
+    .filter((part): part is Extract<typeof part, { type: "text" }> => part.type === "text")
+    .map((part) => part.text)
+    .join("");
+}
+
+export function extractRetrievedProvisionIds(messages: readonly UIMessage[]): ReadonlySet<number> {
+  const ids = new Set<number>();
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (!isToolUIPart(part) || part.state !== "output-available") {
+        continue;
+      }
+      const payload = parsePayload(part.output);
+      const toolName = getToolOrDynamicToolName(part);
+      if (toolName === "search_ai_act") {
+        const parsed = SearchOutputSchema.safeParse(payload);
+        if (parsed.success) {
+          for (const chunk of parsed.data) {
+            ids.add(chunk.citation.provision_id);
+          }
+        }
+      } else if (toolName === "get_provision") {
+        const parsed = ProvisionOutputSchema.safeParse(payload);
+        if (parsed.success) {
+          ids.add(parsed.data.citation.provision_id);
+        }
+      } else if (toolName === "classify_ai_risk") {
+        const parsed = RiskOutputSchema.safeParse(payload);
+        if (parsed.success) {
+          for (const citation of parsed.data.citations) {
+            ids.add(citation.provision_id);
+          }
+        }
+      }
+    }
+  }
+  return ids;
+}

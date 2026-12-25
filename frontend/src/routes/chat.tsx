@@ -1,6 +1,5 @@
 import { useChat } from "@ai-sdk/react";
 import { createFileRoute } from "@tanstack/react-router";
-import type { UIMessage } from "ai";
 import { ArrowUpIcon, LoaderCircleIcon, MessageCircleDashedIcon, RotateCwIcon } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import { Streamdown, type AllowedTags, type Components } from "streamdown";
@@ -31,7 +30,11 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "#/components/ui/message-scroller";
-import { extractTraceSteps } from "#/lib/api/chat-trace";
+import {
+  extractRetrievedProvisionIds,
+  extractTraceSteps,
+  getMessageText,
+} from "#/lib/api/chat-trace";
 import { injectCitationTags } from "#/lib/citations";
 
 export const Route = createFileRoute("/chat")({
@@ -45,13 +48,6 @@ const ALLOWED_CITATION_TAGS: AllowedTags = {
 type CitationTagComponents = Components & {
   "cite-ref": React.ComponentType<{ provision?: string }>;
 };
-
-function getMessageText(message: UIMessage): string {
-  return message.parts
-    .filter((part): part is Extract<typeof part, { type: "text" }> => part.type === "text")
-    .map((part) => part.text)
-    .join("");
-}
 
 function ChatComposer({ disabled, onSend }: { disabled: boolean; onSend: (text: string) => void }) {
   const [input, setInput] = useState("");
@@ -126,11 +122,17 @@ function Chat() {
   const isBusy = status === "submitted" || status === "streaming";
   const showPendingIndicator = status === "submitted" && messages.at(-1)?.role !== "assistant";
 
+  const retrievedProvisionIds = useMemo(() => extractRetrievedProvisionIds(messages), [messages]);
+
   const markdownComponents = useMemo<CitationTagComponents>(
     () => ({
       "cite-ref": ({ provision }) => {
         const provisionId = provision ? Number(provision) : Number.NaN;
-        if (!Number.isInteger(provisionId) || provisionId <= 0) {
+        if (
+          !Number.isInteger(provisionId) ||
+          provisionId <= 0 ||
+          !retrievedProvisionIds.has(provisionId)
+        ) {
           return null;
         }
         return (
@@ -145,7 +147,7 @@ function Chat() {
         );
       },
     }),
-    [],
+    [retrievedProvisionIds],
   );
 
   return (

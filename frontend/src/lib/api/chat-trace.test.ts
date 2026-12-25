@@ -1,7 +1,11 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { extractTraceSteps } from "#/lib/api/chat-trace";
+import {
+  extractRetrievedProvisionIds,
+  extractTraceSteps,
+  getMessageText,
+} from "#/lib/api/chat-trace";
 
 const ARTICLE_5_CITATION = {
   provision_id: 5,
@@ -189,5 +193,64 @@ describe("extractTraceSteps", () => {
         detail: { kind: "error", message: "upstream timeout" },
       },
     ]);
+  });
+});
+
+describe("getMessageText", () => {
+  it("drops text streamed before data-model-response-rejected", () => {
+    const message = makeMessage([
+      { type: "text", text: "Bad [cite:999]." },
+      {
+        type: "data-model-response-rejected",
+        data: { run_step: 2, attempt: 1, outcome: "retried", cause: "model_retry" },
+      },
+      { type: "text", text: "Good [cite:5]." },
+    ]);
+
+    expect(getMessageText(message)).toBe("Good [cite:5].");
+  });
+
+  it("joins all text parts when no rejection occurred", () => {
+    const message = makeMessage([
+      { type: "text", text: "Part one. " },
+      { type: "text", text: "Part two." },
+    ]);
+
+    expect(getMessageText(message)).toBe("Part one. Part two.");
+  });
+});
+
+describe("extractRetrievedProvisionIds", () => {
+  it("collects unique provision ids across search, get_provision, and classify_ai_risk outputs", () => {
+    const messages: UIMessage[] = [
+      makeMessage([
+        {
+          type: "dynamic-tool",
+          toolName: "search_ai_act",
+          toolCallId: "call-1",
+          state: "output-available",
+          input: { query: "prohibited" },
+          output: JSON.stringify({ result: [{ citation: ARTICLE_5_CITATION }] }),
+        },
+        {
+          type: "dynamic-tool",
+          toolName: "get_provision",
+          toolCallId: "call-2",
+          state: "output-available",
+          input: { section_type: "annex", number: "III" },
+          output: { citation: ANNEX_3_CITATION },
+        },
+        {
+          type: "dynamic-tool",
+          toolName: "classify_ai_risk",
+          toolCallId: "call-3",
+          state: "output-error",
+          input: { use_case: "bad" },
+          errorText: "boom",
+        },
+      ]),
+    ];
+
+    expect([...extractRetrievedProvisionIds(messages)]).toEqual([5, 303]);
   });
 });
