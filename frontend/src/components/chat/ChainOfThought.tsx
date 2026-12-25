@@ -1,5 +1,5 @@
 import {
-  getToolOrDynamicToolName,
+  getToolName,
   isReasoningUIPart,
   isToolUIPart,
   type DynamicToolUIPart,
@@ -55,7 +55,7 @@ function ToolRow({ part, isStreaming }: { part: ToolPart; isStreaming: boolean }
       <TraceIcon>
         <StatusIcon status={status} fallback={<WrenchIcon />} />
       </TraceIcon>
-      <TraceTitle>{`${verb} ${getToolOrDynamicToolName(part)}`}</TraceTitle>
+      <TraceTitle>{`${verb} ${getToolName(part)}`}</TraceTitle>
     </TraceLine>
   );
 
