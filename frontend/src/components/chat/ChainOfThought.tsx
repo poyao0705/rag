@@ -1,13 +1,4 @@
 import {
-  getToolOrDynamicToolName,
-  isReasoningUIPart,
-  isToolUIPart,
-  type DynamicToolUIPart,
-  type ReasoningUIPart,
-  type ToolUIPart,
-  type UIMessage,
-} from "ai";
-import {
   BookOpenIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -17,7 +8,6 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { z } from "zod";
 
 import { Badge } from "#/components/ui/badge";
 import {
@@ -30,101 +20,33 @@ import {
   TraceLine,
   TraceTitle,
 } from "#/components/ui/trace";
-import { CitationSchema, formatCitationLabel, type Citation } from "#/lib/api/provisions";
+import type {
+  TraceStep,
+  TraceStepDetail,
+  TraceStepKind,
+  TraceStepStatus,
+} from "#/lib/api/chat-trace";
 
-type AnyToolPart = ToolUIPart | DynamicToolUIPart;
-export type TraceStepPart = AnyToolPart | ReasoningUIPart;
+function toLineStatus(status: TraceStepStatus): "running" | "error" | undefined {
+  return status === "complete" ? undefined : status;
+}
 
-const SearchInputSchema = z.object({
-  query: z.string(),
-  document_version: z.string().nullable().optional(),
-  section_type: z.string().nullable().optional(),
-  chapter_number: z.string().nullable().optional(),
-});
-
-const RetrievedChunkSchema = z.object({
-  citation: CitationSchema,
-});
-
-const SearchOutputSchema = z.union([
-  z.array(RetrievedChunkSchema),
-  z.object({ result: z.array(RetrievedChunkSchema) }).transform((value) => value.result),
-]);
-
-const GetProvisionInputSchema = z.object({
-  section_type: z.enum(["article", "annex", "recital"]),
-  number: z.union([z.string(), z.number()]),
-  document_version: z.string().nullable().optional(),
-});
-
-const ProvisionOutputSchema = z.object({
-  eli_id: z.string(),
-  citation: CitationSchema,
-});
-
-const RiskOutputSchema = z.object({
-  category: z.enum(["prohibited", "high_risk", "limited_risk", "minimal_risk"]),
-  confidence: z.number(),
-  citations: z.array(CitationSchema),
-});
-
-const RISK_LABELS: Record<z.infer<typeof RiskOutputSchema>["category"], string> = {
-  prohibited: "Prohibited",
-  high_risk: "High risk",
-  limited_risk: "Limited risk",
-  minimal_risk: "Minimal risk",
-};
-
-function parsePayload(raw: unknown): unknown {
-  if (typeof raw !== "string") {
-    return raw;
-  }
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
+function StepKindIcon({ kind }: { kind: TraceStepKind }) {
+  switch (kind) {
+    case "search":
+      return <SearchIcon />;
+    case "provision":
+      return <BookOpenIcon />;
+    case "risk":
+      return <ScaleIcon />;
+    case "tool":
+      return <WrenchIcon />;
+    case "reasoning":
+      return <CircleCheckIcon />;
   }
 }
 
-function formatProvisionTarget(input: z.infer<typeof GetProvisionInputSchema>): string {
-  const kind =
-    input.section_type === "article"
-      ? "Article"
-      : input.section_type === "annex"
-        ? "Annex"
-        : "Recital";
-  return `${kind} ${String(input.number)}`;
-}
-
-function dedupeCitations(citations: Citation[]): Citation[] {
-  const seen = new Set<number>();
-  const unique: Citation[] = [];
-  for (const citation of citations) {
-    if (!seen.has(citation.provision_id)) {
-      seen.add(citation.provision_id);
-      unique.push(citation);
-    }
-  }
-  return unique;
-}
-
-function getToolStatus(part: AnyToolPart, streaming: boolean): "running" | "error" | undefined {
-  if (part.state === "output-available") {
-    return undefined;
-  }
-  if (part.state === "output-error" || part.state === "output-denied" || !streaming) {
-    return "error";
-  }
-  return "running";
-}
-
-function StatusIcon({
-  status,
-  fallback,
-}: {
-  status: "running" | "error" | undefined;
-  fallback?: ReactNode;
-}) {
+function StatusIcon({ status, fallback }: { status: TraceStepStatus; fallback?: ReactNode }) {
   if (status === "running") {
     return <LoaderCircleIcon className="animate-spin" />;
   }
@@ -134,221 +56,76 @@ function StatusIcon({
   return fallback ?? <CircleCheckIcon />;
 }
 
-function StepItem({
-  title,
-  description,
-  status,
-  icon,
-  children,
-}: {
-  title: string;
-  description?: string | undefined;
-  status: "running" | "error" | undefined;
-  icon?: ReactNode;
-  children?: ReactNode;
-}) {
+function StepDetailContent({ detail }: { detail: TraceStepDetail }) {
+  switch (detail.kind) {
+    case "error":
+      return <p className="m-0 text-xs text-destructive">{detail.message}</p>;
+    case "text":
+      return <p className="m-0 text-xs text-muted-foreground">{detail.text}</p>;
+    case "reasoning":
+      return <p className="m-0 whitespace-pre-wrap text-xs">{detail.text}</p>;
+    case "badges":
+      return (
+        <div className="flex flex-wrap gap-1.5">
+          {detail.badges.map((badge) => (
+            <Badge key={badge.key} variant={badge.tone}>
+              {badge.label}
+            </Badge>
+          ))}
+        </div>
+      );
+  }
+}
+
+function TraceStepRow({ step }: { step: TraceStep }) {
   const line = (
-    <TraceLine status={status}>
+    <TraceLine status={toLineStatus(step.status)}>
       <TraceIcon>
-        <StatusIcon status={status} fallback={icon} />
+        <StatusIcon status={step.status} fallback={<StepKindIcon kind={step.kind} />} />
       </TraceIcon>
-      <TraceTitle>{title}</TraceTitle>
-      {description ? <TraceDescription>{description}</TraceDescription> : null}
+      <TraceTitle>{step.title}</TraceTitle>
+      {step.description ? <TraceDescription>{step.description}</TraceDescription> : null}
     </TraceLine>
   );
 
-  if (!children) {
+  if (!step.detail) {
     return line;
   }
 
   return (
     <TraceCollapsible>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>{children}</TraceCollapsibleContent>
-    </TraceCollapsible>
-  );
-}
-
-function CitationBadges({ citations }: { citations: Citation[] }) {
-  if (citations.length === 0) {
-    return null;
-  }
-
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {citations.map((citation) => (
-        <Badge key={citation.provision_id} variant="secondary">
-          {formatCitationLabel(citation)} ({citation.document_version})
-        </Badge>
-      ))}
-    </div>
-  );
-}
-
-function ToolStepRow({ part, streaming }: { part: AnyToolPart; streaming: boolean }) {
-  const toolName = getToolOrDynamicToolName(part);
-  const status = getToolStatus(part, streaming);
-  const errorContent =
-    part.state === "output-error" ? (
-      <p className="m-0 text-xs text-destructive">{part.errorText}</p>
-    ) : null;
-
-  if (toolName === "search_ai_act") {
-    const input = SearchInputSchema.safeParse(part.input);
-    const querySuffix = input.success ? ` for "${input.data.query}"` : "";
-    const verb =
-      status === "running" ? "Searching" : status === "error" ? "Failed to search" : "Searched";
-    const parsedOutput =
-      part.state === "output-available"
-        ? SearchOutputSchema.safeParse(parsePayload(part.output))
-        : null;
-    const citations = parsedOutput?.success
-      ? dedupeCitations(parsedOutput.data.map((chunk) => chunk.citation))
-      : [];
-
-    return (
-      <StepItem
-        status={status}
-        icon={<SearchIcon />}
-        title={`${verb} EU AI Act${querySuffix}`}
-        description={
-          citations.length > 0
-            ? `${citations.length} ${citations.length === 1 ? "source" : "sources"}`
-            : undefined
-        }
-      >
-        {errorContent ?? (citations.length > 0 ? <CitationBadges citations={citations} /> : null)}
-      </StepItem>
-    );
-  }
-
-  if (toolName === "get_provision") {
-    const input = GetProvisionInputSchema.safeParse(part.input);
-    const target = input.success ? formatProvisionTarget(input.data) : "provision";
-    const verb = status === "running" ? "Reading" : status === "error" ? "Failed to read" : "Read";
-    const parsedOutput =
-      part.state === "output-available"
-        ? ProvisionOutputSchema.safeParse(parsePayload(part.output))
-        : null;
-    const citation = parsedOutput?.success ? parsedOutput.data.citation : null;
-
-    return (
-      <StepItem
-        status={status}
-        icon={<BookOpenIcon />}
-        title={citation ? `${verb} ${formatCitationLabel(citation)}` : `${verb} ${target}`}
-        description={citation ? citation.document_version : undefined}
-      >
-        {errorContent ??
-          (citation ? <p className="m-0 text-xs text-muted-foreground">{citation.title}</p> : null)}
-      </StepItem>
-    );
-  }
-
-  if (toolName === "classify_ai_risk") {
-    const verb =
-      status === "running"
-        ? "Classifying"
-        : status === "error"
-          ? "Failed to classify"
-          : "Classified";
-    const parsedOutput =
-      part.state === "output-available"
-        ? RiskOutputSchema.safeParse(parsePayload(part.output))
-        : null;
-    const risk = parsedOutput?.success ? parsedOutput.data : null;
-
-    return (
-      <StepItem
-        status={status}
-        icon={<ScaleIcon />}
-        title={`${verb} AI risk`}
-        description={
-          risk ? `${RISK_LABELS[risk.category]} · ${Math.round(risk.confidence * 100)}%` : undefined
-        }
-      >
-        {errorContent ??
-          (risk ? (
-            <div className="flex flex-wrap gap-1.5">
-              <Badge variant={risk.category === "prohibited" ? "destructive" : "default"}>
-                {RISK_LABELS[risk.category]} ({Math.round(risk.confidence * 100)}%)
-              </Badge>
-              <CitationBadges citations={dedupeCitations(risk.citations)} />
-            </div>
-          ) : null)}
-      </StepItem>
-    );
-  }
-
-  const verb = status === "running" ? "Running" : status === "error" ? "Failed to run" : "Ran";
-  return (
-    <StepItem status={status} icon={<WrenchIcon />} title={`${verb} ${toolName}`}>
-      {errorContent}
-    </StepItem>
-  );
-}
-
-function ReasoningStepRow({ part, streaming }: { part: ReasoningUIPart; streaming: boolean }) {
-  const running = streaming && part.state === "streaming";
-  const line = (
-    <TraceLine status={running ? "running" : undefined}>
-      <TraceIcon>
-        <StatusIcon status={running ? "running" : undefined} />
-      </TraceIcon>
-      <TraceTitle>{running ? "Thinking" : "Thought"}</TraceTitle>
-    </TraceLine>
-  );
-
-  if (part.text.length === 0) {
-    return line;
-  }
-
-  return (
-    <TraceCollapsible>
-      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-      <TraceCollapsibleContent className="whitespace-pre-wrap text-xs">
-        {part.text}
+      <TraceCollapsibleContent>
+        <StepDetailContent detail={step.detail} />
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
 }
 
-export function extractTraceParts(message: UIMessage): TraceStepPart[] {
-  return message.parts.filter(
-    (part): part is TraceStepPart => isToolUIPart(part) || isReasoningUIPart(part),
-  );
-}
-
 export function ChainOfThought({
-  parts,
-  isStreaming,
-  hasReply,
+  steps,
+  isRunning,
 }: {
-  parts: TraceStepPart[];
-  isStreaming: boolean;
-  hasReply: boolean;
+  steps: readonly TraceStep[];
+  isRunning: boolean;
 }) {
   const [open, setOpen] = useState<boolean>();
 
-  if (parts.length === 0) {
+  if (steps.length === 0) {
     return null;
   }
 
-  const running = isStreaming && !hasReply;
-  const failedCount = parts.filter(
-    (part) =>
-      isToolUIPart(part) && (part.state === "output-error" || part.state === "output-denied"),
-  ).length;
-  const summaryStatus = running ? "running" : failedCount > 0 ? "error" : undefined;
-  const summaryTitle = running
+  const hasError = steps.some((step) => step.status === "error");
+  const summaryStatus: TraceStepStatus = isRunning ? "running" : hasError ? "error" : "complete";
+  const summaryTitle = isRunning
     ? "Researching EU AI Act"
-    : `Researched in ${parts.length} ${parts.length === 1 ? "step" : "steps"}`;
+    : `Researched in ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
 
   return (
     <Trace>
-      <TraceCollapsible isExpanded={open ?? running} onExpandedChange={setOpen}>
+      <TraceCollapsible isExpanded={open ?? isRunning} onExpandedChange={setOpen}>
         <TraceCollapsibleTrigger>
-          <TraceLine status={summaryStatus}>
+          <TraceLine status={toLineStatus(summaryStatus)}>
             <TraceIcon>
               <StatusIcon status={summaryStatus} />
             </TraceIcon>
@@ -357,13 +134,9 @@ export function ChainOfThought({
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <Trace>
-            {parts.map((part, index) =>
-              isToolUIPart(part) ? (
-                <ToolStepRow key={part.toolCallId} part={part} streaming={isStreaming} />
-              ) : (
-                <ReasoningStepRow key={`reasoning-${index}`} part={part} streaming={isStreaming} />
-              ),
-            )}
+            {steps.map((step) => (
+              <TraceStepRow key={step.id} step={step} />
+            ))}
           </Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>

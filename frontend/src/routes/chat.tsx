@@ -5,7 +5,7 @@ import { ArrowUpIcon, LoaderCircleIcon, MessageCircleDashedIcon, RotateCwIcon } 
 import { useId, useMemo, useRef, useState } from "react";
 import { Streamdown, type AllowedTags, type Components } from "streamdown";
 
-import { ChainOfThought, extractTraceParts } from "#/components/chat/ChainOfThought";
+import { ChainOfThought } from "#/components/chat/ChainOfThought";
 import { ProvisionSheet } from "#/components/chat/ProvisionSheet";
 import { Bubble, BubbleContent } from "#/components/ui/bubble";
 import { Button } from "#/components/ui/button";
@@ -31,6 +31,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "#/components/ui/message-scroller";
+import { extractTraceSteps } from "#/lib/api/chat-trace";
 import { injectCitationTags } from "#/lib/citations";
 
 export const Route = createFileRoute("/chat")({
@@ -211,16 +212,15 @@ function Chat() {
                       }
 
                       const isMessageStreaming = isBusy && index === messages.length - 1;
-                      const traceParts = extractTraceParts(message);
+                      const traceSteps = extractTraceSteps(message, isMessageStreaming);
 
                       return (
                         <MessageScrollerItem key={message.id} messageId={message.id}>
                           <Message>
                             <MessageContent className="gap-3">
                               <ChainOfThought
-                                parts={traceParts}
-                                isStreaming={isMessageStreaming}
-                                hasReply={text.length > 0}
+                                steps={traceSteps}
+                                isRunning={isMessageStreaming && text.length === 0}
                               />
                               {text ? (
                                 <Streamdown
