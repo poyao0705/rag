@@ -12,6 +12,7 @@ Streaming regulatory chat answers user questions about the EU AI Act over a Verc
 ## How to get to it (user POV)
 
 - Send `POST /api/chats` with `Content-Type: application/json` and a Vercel AI SDK v7 `submit-message` body containing `id`, `trigger`, and `messages` (each message with `id`, `role`, and `parts: [{"type": "text", "text": "..."}]`).
+- Open `/chat` in the TanStack Start web UI (`frontend/src/routes/chat.tsx`), which streams through `POST /api/chat` → `POST /api/chats`, renders tool-call steps in `ChainOfThought`, and turns `[cite:<provision_id>]` markers into clickable buttons that open `ProvisionSheet` (`GET /api/provisions/$provisionId`).
 
 ## Driving it with control_rag.py
 

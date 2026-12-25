@@ -1,6 +1,6 @@
 ---
 name: verify-rag
-description: "Drive and verify the EU AI Act Regulatory RAG & Agent stack end to end: isolated FastAPI HTTP/SSE endpoints (GET /health, POST /api/chats), FastMCP Streamable HTTP tools (search_ai_act, get_provision, classify_ai_risk), and the EUR-Lex corpus ingestion CLI (python -m ingest.ingest) against ParadeDB. Use when proving API, MCP, retrieval, risk classification, citation, or ingestion behavior."
+description: "Drive and verify the EU AI Act Regulatory RAG & Agent stack end to end: isolated FastAPI HTTP/SSE endpoints (GET /health, GET /api/provisions/{provision_id}, POST /api/chats), FastMCP Streamable HTTP tools (search_ai_act, get_provision, classify_ai_risk), and the EUR-Lex corpus ingestion CLI (python -m ingest.ingest) against ParadeDB. Use when proving API, MCP, retrieval, risk classification, citation, or ingestion behavior."
 ---
 
 # Verify EU AI Act RAG
@@ -35,7 +35,7 @@ export RUN_ID="verify-$(date +%s)"
 .agents/skills/verify-rag/scripts/control_rag.py launch --run-id "$RUN_ID"
 ```
 
-`launch` refuses to double-start an active `RUN_ID`, verifies ParadeDB + Alembic head + seeded corpus before spawning, binds two free `127.0.0.1` ports (`mcp_port`, `api_port`), starts `python -m mcp_server.server` and `uvicorn web_api.main:app` (`MCP_SERVER_URL=http://127.0.0.1:<mcp_port>/mcp`), and returns only after FastMCP answers `list_tools()` and FastAPI `GET /health` returns HTTP `200` with `mcp_ok: true` (for example `{"status": "ok", "mcp_ok": true, "mcp_tools": 3}`). If startup fails partway, `launch` terminates whatever it started and removes its scratch directory.
+`launch` refuses to double-start an active `RUN_ID`, verifies ParadeDB + Alembic head + seeded corpus before spawning, binds two free `127.0.0.1` ports (`mcp_port`, `api_port`), starts `python -m mcp_server.server` and `uvicorn web_api.main:app` (`MCP_SERVER_URL=http://127.0.0.1:<mcp_port>/mcp`), and returns only after FastMCP answers `list_tools()` and FastAPI `GET /health` returns HTTP `200` with `mcp_ok: true` and `db_ok: true` (for example `{"status": "ok", "mcp_ok": true, "db_ok": true, "mcp_tools": 3}`). If startup fails partway, `launch` terminates whatever it started and removes its scratch directory.
 
 **Isolation boundary:** Each `RUN_ID` gets its own TCP ports, child PIDs, scratch directory (`~/.cache/rag-verify/runs/<run_id>/`), and artifact directory (`~/.cache/rag-verify/artifacts/<run_id>/`), so multiple read-only verification runs can execute concurrently without colliding with each other or with a developer's `:8000`/`:8001` servers. All local runs share the local `paradedb-rag` PostgreSQL database configured in `.env`; do not run destructive database resets or concurrent `ingest.ingest` mutations while another verification run is active.
 
@@ -61,7 +61,7 @@ Run `doctor` before driving any feature and immediately whenever a response look
 - Both recorded `mcp_pid` and `api_pid` are alive and their `ps` command lines still own `mcp_server.server` with `--port <mcp_port>` and `uvicorn` (`web_api.main:app`) with `--port <api_port>`.
 - ParadeDB is reachable, `alembic_version` equals the current Alembic head, `acts` contains `["consolidated", "original"]`, and `chunks` is non-empty.
 - FastMCP `list_tools()` exposes `["classify_ai_risk", "get_provision", "search_ai_act"]`.
-- FastAPI `GET /health` returns HTTP `200` with `mcp_ok: true`.
+- FastAPI `GET /health` returns HTTP `200` with `mcp_ok: true` and `db_ok: true`.
 
 ## Drive
 
@@ -110,6 +110,13 @@ Use `.agents/skills/verify-rag/scripts/control_rag.py` with real routes, MCP too
   --expect-error \
   --artifact provision/recital-consolidated-error.json
 
+# Drive HTTP GET /api/provisions/{provision_id} (200 full document, 404 missing, 422 invalid)
+.agents/skills/verify-rag/scripts/control_rag.py provision-http \
+  --run-id "$RUN_ID" \
+  --provision-id 312 \
+  --expect-status 200 \
+  --artifact provision/http-312.json
+
 # Drive MCP tool classify_ai_risk over Streamable HTTP (with DB citation check)
 .agents/skills/verify-rag/scripts/control_rag.py classify-risk \
   --run-id "$RUN_ID" \
@@ -143,7 +150,7 @@ All proof artifacts write to `~/.cache/rag-verify/artifacts/<run_id>/` via `--ar
 
 Proof standards:
 
-- **Exercise the real user boundary:** Drive FastAPI over HTTP/SSE (`GET /health`, `POST /api/chats`), FastMCP over Streamable HTTP (`Client("http://127.0.0.1:<mcp_port>/mcp")`), and ingestion via `python -m ingest.ingest`. Never use `httpx.ASGITransport`, FastAPI `dependency_overrides`, `TestModel`, or in-memory `FastMCP` instances as verification proof.
+- **Exercise the real user boundary:** Drive FastAPI over HTTP/SSE (`GET /health`, `GET /api/provisions/{provision_id}`, `POST /api/chats`), FastMCP over Streamable HTTP (`Client("http://127.0.0.1:<mcp_port>/mcp")`), and ingestion via `python -m ingest.ingest`. Never use `httpx.ASGITransport`, FastAPI `dependency_overrides`, `TestModel`, or in-memory `FastMCP` instances as verification proof.
 - **Capture both request and resulting state:** Every `--artifact` JSON file records the exact input URL/tool arguments alongside status codes, headers (`x-request-id`, `content-type`), structured tool payloads or SSE stream summary, and error details.
 - **Verify database side effects with a read-only second view:** `chat` and `classify-risk` cross-check every cited `provision_id` against ParadeDB's `provisions` and `acts` tables (`verified_db_citations`), and `corpus-ingestion` confirms stored `acts`, `provisions`, `chunks`, and `embedded_chunk_count` via `db-corpus`.
 - **Cover non-happy paths:** Exercise invalid filters, cross-version `recital` errors, MCP-down `503` readiness, and out-of-scope chat refusals listed in [`features/`](features/).
@@ -168,7 +175,7 @@ Executable CLI shipped with this skill:
 
 Subcommands:
 
-- `launch --run-id <id> [--allow-empty-corpus]`
+- `launch --run-id <id>`
 - `doctor --run-id <id> [--artifact <relpath>]`
 - `health --run-id <id> [--expect-status <code|200>] [--artifact <relpath>]`
 - `stop-mcp --run-id <id>`
@@ -177,6 +184,7 @@ Subcommands:
 - `mcp-tools --run-id <id> [--artifact <relpath>]`
 - `search --run-id <id> --query <q> [--document-version <v>] [--section-type <t>] [--chapter-number <c>] [--expect-error] [--artifact <relpath>]`
 - `provision --run-id <id> --section-type <t> --number <n> [--document-version <v>] [--expect-error] [--artifact <relpath>]`
+- `provision-http --run-id <id> --provision-id <id> [--expect-status <code|200>] [--artifact <relpath>]`
 - `classify-risk --run-id <id> --use-case <text> [--expect-category <cat>] [--expect-error] [--artifact <relpath>]`
 - `chat --run-id <id> --prompt <text> [--chat-id <id>] [--require-citations] [--expect-no-citations] [--include-raw-sse] [--artifact <relpath>]`
 - `db-corpus [--run-id <id>] [--artifact <relpath>]`

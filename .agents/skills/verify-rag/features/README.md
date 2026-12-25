@@ -13,7 +13,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Driving conventions
 
 - Start every recipe from a clean `doctor` state unless its preconditions say otherwise.
-- Drive HTTP and SSE endpoints (`GET /health`, `POST /api/chats`) and MCP Streamable HTTP tools (`search_ai_act`, `get_provision`, `classify_ai_risk`) through `.agents/skills/verify-rag/scripts/control_rag.py`.
+- Drive HTTP and SSE endpoints (`GET /health`, `GET /api/provisions/{provision_id}`, `POST /api/chats`) and MCP Streamable HTTP tools (`search_ai_act`, `get_provision`, `classify_ai_risk`) through `.agents/skills/verify-rag/scripts/control_rag.py`.
 - Treat every command, route path, tool name, and parameter value as literal.
 - After any step that intentionally stops `FastMCP` (`stop-mcp`), restore it with `start-mcp` and `restart-api`, then re-run `doctor` before continuing to another feature.
 - Always run `.agents/skills/verify-rag/scripts/control_rag.py cleanup --run-id "$RUN_ID"` at the end of the session (and after any aborted attempt). Never delete `~/.cache/rag-verify/artifacts/$RUN_ID/` during cleanup.
@@ -39,9 +39,11 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [Health and MCP readiness](./health-readiness.md) covers `GET /health` live FastMCP probing, HTTP `503` degraded reporting when MCP is down, and recovery to HTTP `200`.
+- [Health and MCP readiness](./health-readiness.md) covers `GET /health` live FastMCP + Postgres `SELECT 1` probing (`mcp_ok`, `db_ok`), HTTP `503` degraded reporting when MCP is down, and recovery to HTTP `200`.
 - [EU AI Act hybrid search](./hybrid-search.md) covers `search_ai_act` schema discovery, effective-corpus hybrid search, version/section/chapter filtering, and invalid-filter errors.
-- [Exact provision lookup](./exact-provision.md) covers `get_provision` identifier normalization for articles and annexes, automatic recital routing to `original`, cross-version hints, and invalid-identifier errors.
+- [Exact provision lookup](./exact-provision.md) covers both MCP `get_provision` (identifier normalization, automatic recital routing to `original`, cross-version hints, and invalid-identifier errors) and HTTP `GET /api/provisions/{provision_id}` (`200`, `404`, and `422` bounds validation).
 - [EU AI Act risk classification](./risk-classification.md) covers `classify_ai_risk` tier classification (`prohibited`, `high_risk`, `limited_risk`, `minimal_risk`), database-verified citations, and blank-input validation errors.
 - [Streaming regulatory chat](./regulatory-chat.md) covers `POST /api/chats` Vercel AI SDK v7 SSE streaming, database-verified `[cite:<provision_id>]` inline citations, specific provision and risk-classification questions, and out-of-scope refusals.
 - [Idempotent corpus ingestion](./corpus-ingestion.md) covers `python -m ingest.ingest` unchanged-document skipping and read-only ParadeDB corpus verification.
+
+*(Note: The TanStack Start web UI in `frontend/src/routes/chat.tsx` — including `/api/chat` and `/api/provisions/$provisionId` server proxies, `ChainOfThought`, and `ProvisionSheet` — sits above these FastAPI endpoints and is outside `control_rag.py`'s backend-stack scope.)*

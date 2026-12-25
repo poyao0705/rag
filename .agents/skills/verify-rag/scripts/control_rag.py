@@ -733,7 +733,12 @@ def wait_for_api_ready(
             )
         try:
             status, _, body, raw_text = http_get_json(api_url, "/health", timeout=3.0)
-            if status == 200 and body is not None and body.get("mcp_ok") is True:
+            if (
+                status == 200
+                and body is not None
+                and body.get("mcp_ok") is True
+                and body.get("db_ok") is True
+            ):
                 return body
             last_err = f"HTTP {status}: {raw_text}"
         except OSError as exc:
@@ -774,14 +779,13 @@ def cmd_launch(args: argparse.Namespace) -> int:
             f"(current={snapshot.alembic_versions}, heads={snapshot.alembic_heads}). "
             "Run `uv --directory backend/migrations run alembic upgrade head`."
         )
-    if not bool(args.allow_empty_corpus):
-        act_versions = sorted(str(a.get("version", "")) for a in snapshot.acts)
-        if tuple(act_versions) != EXPECTED_ACT_VERSIONS or snapshot.chunk_count == 0:
-            raise HarnessError(
-                f"Corpus is incomplete (acts={act_versions}, "
-                f"chunks={snapshot.chunk_count}). "
-                "Seed it with `uv --directory backend run python -m ingest.ingest`."
-            )
+    act_versions = sorted(str(a.get("version", "")) for a in snapshot.acts)
+    if tuple(act_versions) != EXPECTED_ACT_VERSIONS or snapshot.chunk_count == 0:
+        raise HarnessError(
+            f"Corpus is incomplete (acts={act_versions}, "
+            f"chunks={snapshot.chunk_count}). "
+            "Seed it with `uv --directory backend run python -m ingest.ingest`."
+        )
 
     sdir = scratch_dir_for(run_id)
     adir = artifact_dir_for(run_id)
@@ -909,7 +913,9 @@ def build_doctor_report(state: InstanceState) -> DoctorReport:
                 state.api_url, "/health", timeout=5.0
             )
             if health_status != 200 or not (
-                health_body and health_body.get("mcp_ok") is True
+                health_body
+                and health_body.get("mcp_ok") is True
+                and health_body.get("db_ok") is True
             ):
                 problems.append(f"GET /health returned {health_status}: {raw_text}")
         except OSError as exc:
@@ -978,6 +984,71 @@ def cmd_health(args: argparse.Namespace) -> int:
         "expected_status": expected,
         "x_request_id": headers.get("x-request-id"),
         "content_type": headers.get("content-type"),
+        "body": body if body is not None else raw_text,
+    }
+    saved = write_artifact(state.run_id, args.artifact, payload)
+    if saved is not None:
+        payload["artifact_path"] = saved
+    return emit_json(payload, exit_code=0 if matched else 1)
+
+
+def cmd_provision_http(args: argparse.Namespace) -> int:
+    state = load_state(str(args.run_id))
+    raw_id = str(args.provision_id)
+    expected: int = int(args.expect_status)
+    path = f"/api/provisions/{raw_id}"
+    try:
+        status, headers, body, raw_text = http_get_json(
+            state.api_url, path, timeout=10.0
+        )
+    except (OSError, http.client.HTTPException) as exc:
+        payload: dict[str, object] = {
+            "ok": False,
+            "url": f"{state.api_url}{path}",
+            "provision_id": raw_id,
+            "status_code": None,
+            "expected_status": expected,
+            "x_request_id": None,
+            "content_type": None,
+            "body": None,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+        saved = write_artifact(state.run_id, args.artifact, payload)
+        if saved is not None:
+            payload["artifact_path"] = saved
+        return emit_json(payload, exit_code=1)
+
+    matched = status == expected
+    eli_id: object = None
+    content_length: int | None = None
+    citation: object = None
+    if status == 200 and isinstance(body, dict):
+        eli_id = body.get("eli_id")
+        content = body.get("content")
+        citation = body.get("citation")
+        if isinstance(content, str):
+            content_length = len(content)
+        matched = (
+            matched
+            and isinstance(eli_id, str)
+            and bool(eli_id)
+            and content_length is not None
+            and content_length > 0
+            and isinstance(citation, dict)
+            and str(citation.get("provision_id")) == raw_id
+        )
+
+    payload = {
+        "ok": matched,
+        "url": f"{state.api_url}{path}",
+        "provision_id": raw_id,
+        "status_code": status,
+        "expected_status": expected,
+        "x_request_id": headers.get("x-request-id"),
+        "content_type": headers.get("content-type"),
+        "eli_id": eli_id,
+        "content_length": content_length,
+        "citation": citation,
         "body": body if body is not None else raw_text,
     }
     saved = write_artifact(state.run_id, args.artifact, payload)
@@ -1498,7 +1569,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Start isolated FastMCP + FastAPI processes on ephemeral ports.",
     )
     p_launch.add_argument("--run-id", required=True)
-    p_launch.add_argument("--allow-empty-corpus", action="store_true")
     p_launch.set_defaults(handler=cmd_launch)
 
     p_doc = sub.add_parser(
@@ -1568,6 +1638,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_prov.add_argument("--expect-error", action="store_true")
     p_prov.add_argument("--artifact", default=None)
     p_prov.set_defaults(handler=cmd_provision)
+
+    p_prov_http = sub.add_parser(
+        "provision-http",
+        help="Drive HTTP GET /api/provisions/{provision_id} on FastAPI.",
+    )
+    p_prov_http.add_argument("--run-id", required=True)
+    p_prov_http.add_argument("--provision-id", required=True)
+    p_prov_http.add_argument("--expect-status", type=int, default=200)
+    p_prov_http.add_argument("--artifact", default=None)
+    p_prov_http.set_defaults(handler=cmd_provision_http)
 
     p_risk = sub.add_parser(
         "classify-risk",
