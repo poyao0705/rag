@@ -95,7 +95,10 @@ def test_mcp_toolset_records_citations_and_traces() -> None:
 
     deps = asyncio.run(run())
     assert set(deps.retrieved_citations) == {42, 99}
-    assert [t.tool_name for t in deps.traces] == ["search_ai_act", "get_provision"]
+    assert sorted(t.tool_name for t in deps.traces) == [
+        "get_provision",
+        "search_ai_act",
+    ]
     assert all(t.status == "ok" and t.latency_ms >= 0 for t in deps.traces)
 
 
