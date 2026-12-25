@@ -1,12 +1,4 @@
-import {
-  BookOpenIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  LoaderCircleIcon,
-  ScaleIcon,
-  SearchIcon,
-  WrenchIcon,
-} from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, LoaderCircleIcon, WrenchIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Badge } from "#/components/ui/badge";
@@ -33,12 +25,6 @@ function toLineStatus(status: TraceStepStatus): "running" | "error" | undefined 
 
 function StepKindIcon({ kind }: { kind: TraceStepKind }) {
   switch (kind) {
-    case "search":
-      return <SearchIcon />;
-    case "provision":
-      return <BookOpenIcon />;
-    case "risk":
-      return <ScaleIcon />;
     case "tool":
       return <WrenchIcon />;
     case "reasoning":
@@ -60,15 +46,13 @@ function StepDetailContent({ detail }: { detail: TraceStepDetail }) {
   switch (detail.kind) {
     case "error":
       return <p className="m-0 text-xs text-destructive">{detail.message}</p>;
-    case "text":
-      return <p className="m-0 text-xs text-muted-foreground">{detail.text}</p>;
     case "reasoning":
       return <p className="m-0 whitespace-pre-wrap text-xs">{detail.text}</p>;
     case "badges":
       return (
         <div className="flex flex-wrap gap-1.5">
           {detail.badges.map((badge) => (
-            <Badge key={badge.key} variant={badge.tone}>
+            <Badge key={badge.key} variant="secondary">
               {badge.label}
             </Badge>
           ))}

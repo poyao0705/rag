@@ -14,18 +14,16 @@ import { CitationSchema, formatCitationLabel, type Citation } from "#/lib/api/pr
 type AnyToolPart = ToolUIPart | DynamicToolUIPart;
 
 export type TraceStepStatus = "running" | "error" | "complete";
-export type TraceStepKind = "search" | "provision" | "risk" | "tool" | "reasoning";
+export type TraceStepKind = "tool" | "reasoning";
 
 export interface TraceBadge {
   key: string;
   label: string;
-  tone: "default" | "secondary" | "destructive";
 }
 
 export type TraceStepDetail =
   | { kind: "error"; message: string }
   | { kind: "badges"; badges: readonly [TraceBadge, ...TraceBadge[]] }
-  | { kind: "text"; text: string }
   | { kind: "reasoning"; text: string };
 
 export interface TraceStep {
@@ -37,63 +35,13 @@ export interface TraceStep {
   detail?: TraceStepDetail;
 }
 
-const SearchInputSchema = z.object({
-  query: z.string(),
+const CitationsDataPartSchema = z.object({
+  type: z.literal("data-citations"),
+  id: z.string().min(1).optional(),
+  data: z.array(CitationSchema),
 });
 
-const RetrievedChunkSchema = z.object({
-  citation: CitationSchema,
-});
-
-const SearchOutputSchema = z.union([
-  z.array(RetrievedChunkSchema),
-  z.object({ result: z.array(RetrievedChunkSchema) }).transform((value) => value.result),
-]);
-
-const GetProvisionInputSchema = z.object({
-  section_type: z.enum(["article", "annex", "recital"]),
-  number: z.union([z.string(), z.number()]),
-});
-
-const ProvisionOutputSchema = z.object({
-  citation: CitationSchema,
-});
-
-const RiskOutputSchema = z.object({
-  category: z.enum(["prohibited", "high_risk", "limited_risk", "minimal_risk"]),
-  confidence: z.number(),
-  citations: z.array(CitationSchema),
-});
-
-const RISK_LABELS: Record<z.infer<typeof RiskOutputSchema>["category"], string> = {
-  prohibited: "Prohibited",
-  high_risk: "High risk",
-  limited_risk: "Limited risk",
-  minimal_risk: "Minimal risk",
-};
-
-function parsePayload(raw: unknown): unknown {
-  if (typeof raw !== "string") {
-    return raw;
-  }
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-}
-
-function formatProvisionTarget(input: z.infer<typeof GetProvisionInputSchema>): string {
-  const kind =
-    input.section_type === "article"
-      ? "Article"
-      : input.section_type === "annex"
-        ? "Annex"
-        : "Recital";
-  return `${kind} ${String(input.number)}`;
-}
-
-function dedupeCitations(citations: Citation[]): Citation[] {
+function dedupeCitations(citations: readonly Citation[]): Citation[] {
   const seen = new Set<number>();
   const unique: Citation[] = [];
   for (const citation of citations) {
@@ -105,11 +53,10 @@ function dedupeCitations(citations: Citation[]): Citation[] {
   return unique;
 }
 
-function toCitationBadges(citations: Citation[]): TraceBadge[] {
+function toCitationBadges(citations: readonly Citation[]): TraceBadge[] {
   return dedupeCitations(citations).map((citation) => ({
     key: `citation-${citation.provision_id}`,
     label: `${formatCitationLabel(citation)} (${citation.document_version})`,
-    tone: "secondary",
   }));
 }
 
@@ -131,6 +78,28 @@ function getToolStatus(part: AnyToolPart, streaming: boolean): TraceStepStatus {
   return "running";
 }
 
+function indexCitationsByToolCallId(
+  parts: readonly UIMessage["parts"][number][],
+): Map<string, Citation[]> {
+  const byId = new Map<string, Citation[]>();
+  for (const part of parts) {
+    if (part.type !== "data-citations") {
+      continue;
+    }
+    const parsed = CitationsDataPartSchema.safeParse(part);
+    if (!parsed.success || parsed.data.id === undefined) {
+      continue;
+    }
+    const existing = byId.get(parsed.data.id);
+    if (existing) {
+      existing.push(...parsed.data.data);
+    } else {
+      byId.set(parsed.data.id, [...parsed.data.data]);
+    }
+  }
+  return byId;
+}
+
 function buildStep(
   base: Pick<TraceStep, "id" | "kind" | "status" | "title">,
   description: string | undefined,
@@ -143,98 +112,18 @@ function buildStep(
   };
 }
 
-function mapToolPart(part: AnyToolPart, streaming: boolean): TraceStep {
+function mapToolPart(
+  part: AnyToolPart,
+  streaming: boolean,
+  citations: readonly Citation[],
+): TraceStep {
   const toolName = getToolOrDynamicToolName(part);
   const status = getToolStatus(part, streaming);
+  const verb = status === "running" ? "Running" : status === "error" ? "Failed to run" : "Ran";
+  const badges = toCitationBadges(citations);
   const errorDetail: TraceStepDetail | undefined =
     part.state === "output-error" ? { kind: "error", message: part.errorText } : undefined;
 
-  if (toolName === "search_ai_act") {
-    const input = SearchInputSchema.safeParse(part.input);
-    const querySuffix = input.success ? ` for "${input.data.query}"` : "";
-    const verb =
-      status === "running" ? "Searching" : status === "error" ? "Failed to search" : "Searched";
-    const parsedOutput =
-      part.state === "output-available"
-        ? SearchOutputSchema.safeParse(parsePayload(part.output))
-        : null;
-    const citationBadges = parsedOutput?.success
-      ? toCitationBadges(parsedOutput.data.map((chunk) => chunk.citation))
-      : [];
-
-    return buildStep(
-      {
-        id: part.toolCallId,
-        kind: "search",
-        status,
-        title: `${verb} EU AI Act${querySuffix}`,
-      },
-      citationBadges.length > 0
-        ? `${citationBadges.length} ${citationBadges.length === 1 ? "source" : "sources"}`
-        : undefined,
-      errorDetail ?? toBadgesDetail(citationBadges),
-    );
-  }
-
-  if (toolName === "get_provision") {
-    const input = GetProvisionInputSchema.safeParse(part.input);
-    const target = input.success ? formatProvisionTarget(input.data) : "provision";
-    const verb = status === "running" ? "Reading" : status === "error" ? "Failed to read" : "Read";
-    const parsedOutput =
-      part.state === "output-available"
-        ? ProvisionOutputSchema.safeParse(parsePayload(part.output))
-        : null;
-    const citation = parsedOutput?.success ? parsedOutput.data.citation : null;
-
-    return buildStep(
-      {
-        id: part.toolCallId,
-        kind: "provision",
-        status,
-        title: citation ? `${verb} ${formatCitationLabel(citation)}` : `${verb} ${target}`,
-      },
-      citation ? citation.document_version : undefined,
-      errorDetail ?? (citation ? { kind: "text", text: citation.title } : undefined),
-    );
-  }
-
-  if (toolName === "classify_ai_risk") {
-    const verb =
-      status === "running"
-        ? "Classifying"
-        : status === "error"
-          ? "Failed to classify"
-          : "Classified";
-    const parsedOutput =
-      part.state === "output-available"
-        ? RiskOutputSchema.safeParse(parsePayload(part.output))
-        : null;
-    const risk = parsedOutput?.success ? parsedOutput.data : null;
-    const riskPercent = risk ? Math.round(risk.confidence * 100) : null;
-    const riskDetail = risk
-      ? toBadgesDetail([
-          {
-            key: "risk-category",
-            label: `${RISK_LABELS[risk.category]} (${riskPercent}%)`,
-            tone: risk.category === "prohibited" ? "destructive" : "default",
-          },
-          ...toCitationBadges(risk.citations),
-        ])
-      : undefined;
-
-    return buildStep(
-      {
-        id: part.toolCallId,
-        kind: "risk",
-        status,
-        title: `${verb} AI risk`,
-      },
-      risk ? `${RISK_LABELS[risk.category]} · ${riskPercent}%` : undefined,
-      errorDetail ?? riskDetail,
-    );
-  }
-
-  const verb = status === "running" ? "Running" : status === "error" ? "Failed to run" : "Ran";
   return buildStep(
     {
       id: part.toolCallId,
@@ -242,8 +131,10 @@ function mapToolPart(part: AnyToolPart, streaming: boolean): TraceStep {
       status,
       title: `${verb} ${toolName}`,
     },
-    undefined,
-    errorDetail,
+    badges.length > 0
+      ? `${badges.length} ${badges.length === 1 ? "source" : "sources"}`
+      : undefined,
+    errorDetail ?? toBadgesDetail(badges),
   );
 }
 
@@ -262,10 +153,11 @@ function mapReasoningPart(part: ReasoningUIPart, index: number, streaming: boole
 }
 
 export function extractTraceSteps(message: UIMessage, isStreaming: boolean): TraceStep[] {
+  const citationsByToolCallId = indexCitationsByToolCallId(message.parts);
   const steps: TraceStep[] = [];
   for (const [index, part] of message.parts.entries()) {
     if (isToolUIPart(part)) {
-      steps.push(mapToolPart(part, isStreaming));
+      steps.push(mapToolPart(part, isStreaming, citationsByToolCallId.get(part.toolCallId) ?? []));
     } else if (isReasoningUIPart(part)) {
       steps.push(mapReasoningPart(part, index, isStreaming));
     }
@@ -292,30 +184,15 @@ export function extractRetrievedProvisionIds(messages: readonly UIMessage[]): Re
   const ids = new Set<number>();
   for (const message of messages) {
     for (const part of message.parts) {
-      if (!isToolUIPart(part) || part.state !== "output-available") {
+      if (part.type !== "data-citations") {
         continue;
       }
-      const payload = parsePayload(part.output);
-      const toolName = getToolOrDynamicToolName(part);
-      if (toolName === "search_ai_act") {
-        const parsed = SearchOutputSchema.safeParse(payload);
-        if (parsed.success) {
-          for (const chunk of parsed.data) {
-            ids.add(chunk.citation.provision_id);
-          }
-        }
-      } else if (toolName === "get_provision") {
-        const parsed = ProvisionOutputSchema.safeParse(payload);
-        if (parsed.success) {
-          ids.add(parsed.data.citation.provision_id);
-        }
-      } else if (toolName === "classify_ai_risk") {
-        const parsed = RiskOutputSchema.safeParse(payload);
-        if (parsed.success) {
-          for (const citation of parsed.data.citations) {
-            ids.add(citation.provision_id);
-          }
-        }
+      const parsed = CitationsDataPartSchema.safeParse(part);
+      if (!parsed.success) {
+        continue;
+      }
+      for (const citation of parsed.data.data) {
+        ids.add(citation.provision_id);
       }
     }
   }

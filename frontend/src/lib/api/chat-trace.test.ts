@@ -40,124 +40,67 @@ function makeMessage(parts: UIMessage["parts"]): UIMessage {
 }
 
 describe("extractTraceSteps", () => {
-  it("unwraps FastMCP stringified result envelopes and dedupes search citations", () => {
+  it("joins deduped data-citations parts onto tool calls by toolCallId regardless of tool name", () => {
     const message = makeMessage([
       {
         type: "dynamic-tool",
         toolName: "search_ai_act",
-        toolCallId: "call-search",
+        toolCallId: "call-1",
         state: "output-available",
-        input: {
-          query: "biometric categorization",
-          document_version: "oj-2024",
-        },
-        output: JSON.stringify({
-          result: [
-            { citation: ARTICLE_5_CITATION },
-            { citation: ARTICLE_5_CITATION },
-            { citation: ANNEX_3_CITATION },
-          ],
-        }),
+        input: { query: "biometric" },
+        output: "opaque backend payload",
+      },
+      {
+        type: "data-citations",
+        id: "call-1",
+        data: [ARTICLE_5_CITATION, ARTICLE_5_CITATION, ANNEX_3_CITATION],
+      },
+      {
+        type: "dynamic-tool",
+        toolName: "custom_lookup",
+        toolCallId: "call-2",
+        state: "output-available",
+        input: {},
+        output: {},
+      },
+      {
+        type: "data-citations",
+        id: "call-2",
+        data: [ARTICLE_5_CITATION],
       },
     ]);
 
     expect(extractTraceSteps(message, false)).toEqual([
       {
-        id: "call-search",
-        kind: "search",
+        id: "call-1",
+        kind: "tool",
         status: "complete",
-        title: 'Searched EU AI Act for "biometric categorization"',
+        title: "Ran search_ai_act",
         description: "2 sources",
         detail: {
           kind: "badges",
           badges: [
-            { key: "citation-5", label: "Article 5 (oj-2024)", tone: "secondary" },
-            { key: "citation-303", label: "Annex III (oj-2024)", tone: "secondary" },
+            { key: "citation-5", label: "Article 5 (oj-2024)" },
+            { key: "citation-303", label: "Annex III (oj-2024)" },
           ],
         },
       },
-    ]);
-  });
-
-  it("maps get_provision without requiring unused backend fields like eli_id", () => {
-    const runningMessage = makeMessage([
       {
-        type: "dynamic-tool",
-        toolName: "get_provision",
-        toolCallId: "call-prov-run",
-        state: "input-available",
-        input: { section_type: "annex", number: "III" },
-      },
-    ]);
-
-    expect(extractTraceSteps(runningMessage, true)).toEqual([
-      {
-        id: "call-prov-run",
-        kind: "provision",
-        status: "running",
-        title: "Reading Annex III",
-      },
-    ]);
-
-    const doneMessage = makeMessage([
-      {
-        type: "dynamic-tool",
-        toolName: "get_provision",
-        toolCallId: "call-prov-done",
-        state: "output-available",
-        input: { section_type: "article", number: 5 },
-        output: { citation: ARTICLE_5_CITATION },
-      },
-    ]);
-
-    expect(extractTraceSteps(doneMessage, false)).toEqual([
-      {
-        id: "call-prov-done",
-        kind: "provision",
+        id: "call-2",
+        kind: "tool",
         status: "complete",
-        title: "Read Article 5",
-        description: "oj-2024",
-        detail: { kind: "text", text: "Prohibited AI practices" },
-      },
-    ]);
-  });
-
-  it("maps classify_ai_risk with tone, rounded confidence, and deduped citations", () => {
-    const message = makeMessage([
-      {
-        type: "dynamic-tool",
-        toolName: "classify_ai_risk",
-        toolCallId: "call-risk",
-        state: "output-available",
-        input: { use_case: "social scoring" },
-        output: {
-          category: "prohibited",
-          confidence: 0.946,
-          citations: [ARTICLE_5_CITATION, ARTICLE_5_CITATION],
-        },
-      },
-    ]);
-
-    expect(extractTraceSteps(message, false)).toEqual([
-      {
-        id: "call-risk",
-        kind: "risk",
-        status: "complete",
-        title: "Classified AI risk",
-        description: "Prohibited · 95%",
+        title: "Ran custom_lookup",
+        description: "1 source",
         detail: {
           kind: "badges",
-          badges: [
-            { key: "risk-category", label: "Prohibited (95%)", tone: "destructive" },
-            { key: "citation-5", label: "Article 5 (oj-2024)", tone: "secondary" },
-          ],
+          badges: [{ key: "citation-5", label: "Article 5 (oj-2024)" }],
         },
       },
     ]);
   });
 
-  it("maps tool errors, interrupted calls, unknown tools, and reasoning parts", () => {
-    const message = makeMessage([
+  it("maps running, interrupted, errored, citation-free tools, and reasoning parts", () => {
+    const runningMessage = makeMessage([
       {
         type: "reasoning",
         text: "Checking Annex III",
@@ -165,7 +108,14 @@ describe("extractTraceSteps", () => {
       },
       {
         type: "dynamic-tool",
-        toolName: "unknown_tool",
+        toolName: "get_provision",
+        toolCallId: "call-run",
+        state: "input-available",
+        input: { section_type: "annex", number: "III" },
+      },
+      {
+        type: "dynamic-tool",
+        toolName: "classify_ai_risk",
         toolCallId: "call-err",
         state: "output-error",
         input: {},
@@ -177,7 +127,7 @@ describe("extractTraceSteps", () => {
       },
     ]);
 
-    expect(extractTraceSteps(message, true)).toEqual([
+    expect(extractTraceSteps(runningMessage, true)).toEqual([
       {
         id: "reasoning-0",
         kind: "reasoning",
@@ -186,11 +136,56 @@ describe("extractTraceSteps", () => {
         detail: { kind: "reasoning", text: "Checking Annex III" },
       },
       {
+        id: "call-run",
+        kind: "tool",
+        status: "running",
+        title: "Running get_provision",
+      },
+      {
         id: "call-err",
         kind: "tool",
         status: "error",
-        title: "Failed to run unknown_tool",
+        title: "Failed to run classify_ai_risk",
         detail: { kind: "error", message: "upstream timeout" },
+      },
+    ]);
+
+    expect(extractTraceSteps(runningMessage, false)[1]).toEqual({
+      id: "call-run",
+      kind: "tool",
+      status: "error",
+      title: "Failed to run get_provision",
+    });
+  });
+
+  it("ignores malformed data-citations payloads without throwing", () => {
+    const message = makeMessage([
+      {
+        type: "dynamic-tool",
+        toolName: "search_ai_act",
+        toolCallId: "call-bad",
+        state: "output-available",
+        input: {},
+        output: {},
+      },
+      {
+        type: "data-citations",
+        id: "call-bad",
+        data: "not-an-array",
+      },
+      {
+        type: "data-citations",
+        id: "call-bad",
+        data: [{ title: "missing provision_id" }],
+      },
+    ]);
+
+    expect(extractTraceSteps(message, false)).toEqual([
+      {
+        id: "call-bad",
+        kind: "tool",
+        status: "complete",
+        title: "Ran search_ai_act",
       },
     ]);
   });
@@ -221,7 +216,7 @@ describe("getMessageText", () => {
 });
 
 describe("extractRetrievedProvisionIds", () => {
-  it("collects unique provision ids across search, get_provision, and classify_ai_risk outputs", () => {
+  it("collects unique provision ids from data-citations parts and ignores raw tool outputs and invalid payloads", () => {
     const messages: UIMessage[] = [
       makeMessage([
         {
@@ -230,23 +225,23 @@ describe("extractRetrievedProvisionIds", () => {
           toolCallId: "call-1",
           state: "output-available",
           input: { query: "prohibited" },
-          output: JSON.stringify({ result: [{ citation: ARTICLE_5_CITATION }] }),
+          output: JSON.stringify({
+            result: [{ citation: { ...ANNEX_3_CITATION, provision_id: 999 } }],
+          }),
         },
         {
-          type: "dynamic-tool",
-          toolName: "get_provision",
-          toolCallId: "call-2",
-          state: "output-available",
-          input: { section_type: "annex", number: "III" },
-          output: { citation: ANNEX_3_CITATION },
+          type: "data-citations",
+          id: "call-1",
+          data: [ARTICLE_5_CITATION, ARTICLE_5_CITATION],
         },
         {
-          type: "dynamic-tool",
-          toolName: "classify_ai_risk",
-          toolCallId: "call-3",
-          state: "output-error",
-          input: { use_case: "bad" },
-          errorText: "boom",
+          type: "data-citations",
+          data: [ANNEX_3_CITATION],
+        },
+        {
+          type: "data-citations",
+          id: "call-bad",
+          data: { broken: true },
         },
       ]),
     ];

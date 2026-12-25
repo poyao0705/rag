@@ -49,6 +49,25 @@ type CitationTagComponents = Components & {
   "cite-ref": React.ComponentType<{ provision?: string }>;
 };
 
+function CitationButton({
+  provisionId,
+  onSelect,
+}: {
+  provisionId: number;
+  onSelect: (id: number) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(provisionId)}
+      aria-label={`Inspect cited provision ${provisionId}`}
+      className="mx-0.5 inline-flex cursor-pointer items-center rounded border border-border bg-muted px-1.5 py-0.5 align-baseline font-mono text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+    >
+      {`[cite:${provisionId}]`}
+    </button>
+  );
+}
+
 function ChatComposer({ disabled, onSend }: { disabled: boolean; onSend: (text: string) => void }) {
   const [input, setInput] = useState("");
   const inputId = useId();
@@ -135,16 +154,7 @@ function Chat() {
         ) {
           return null;
         }
-        return (
-          <button
-            type="button"
-            onClick={() => setSelectedProvisionId(provisionId)}
-            aria-label={`Inspect cited provision ${provisionId}`}
-            className="mx-0.5 inline-flex cursor-pointer items-center rounded border border-border bg-muted px-1.5 py-0.5 align-baseline font-mono text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            {`[cite:${provisionId}]`}
-          </button>
-        );
+        return <CitationButton provisionId={provisionId} onSelect={setSelectedProvisionId} />;
       },
     }),
     [retrievedProvisionIds],
