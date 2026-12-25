@@ -31,6 +31,7 @@ from rag_core.config import settings
 from rag_core.db import create_db_engine, create_sessionmaker
 from rag_core.documents.models import Act, Provision, to_provision_document
 from rag_core.documents.retrieval.contracts import (
+    NonEmptyStr,
     QueryEmbedder,
     RetrievalRequest,
     RetrievedChunk,
@@ -42,6 +43,7 @@ from rag_core.documents.schemas import (
     build_eli_id,
 )
 from rag_core.embeddings import OpenAIQueryEmbedder, create_openai_client
+from rag_core.logging import setup_logging
 
 DEFAULT_SEARCH_TOP_K = 10
 
@@ -66,7 +68,7 @@ class ServerState:
 
 async def search_ai_act(
     ctx: Context,
-    query: str,
+    query: NonEmptyStr,
     document_version: str | None = None,
     section_type: SectionType | None = None,
     chapter_number: str | None = None,
@@ -204,6 +206,7 @@ def register_tools(server: FastMCP, catalog: CorpusCatalog) -> None:
 
 @asynccontextmanager
 async def server_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
+    setup_logging(env_id=settings.env_id, log_level=settings.log_level)
     async with AsyncExitStack() as stack:
         engine = create_db_engine()
         stack.push_async_callback(engine.dispose)

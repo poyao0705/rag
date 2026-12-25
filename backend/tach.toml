@@ -75,6 +75,7 @@ depends_on = [
   "rag_core.documents.retrieval",
   "rag_core.documents.schemas",
   "rag_core.embeddings",
+  "rag_core.logging",
 ]
 
 [[modules]]

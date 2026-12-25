@@ -176,6 +176,12 @@ def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
                     {"query": "high risk", "chapter_number": "99"},
                 )
 
+            with pytest.raises(ToolError):
+                await client.call_tool("search_ai_act", {"query": "   "})
+
+            with pytest.raises(ToolError):
+                await client.call_tool("search_ai_act", {"query": ""})
+
     asyncio.run(_run())
 
 
