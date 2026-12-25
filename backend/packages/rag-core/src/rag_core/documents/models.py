@@ -4,6 +4,7 @@ from paradedb import ParadeDBField, PgVector, tokenizer
 from sqlalchemy import Column, Index, Table, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
+from rag_core.documents.schemas import Citation, ProvisionDocument, parse_section_type
 from rag_core.embeddings import EMBEDDING_DIM
 
 
@@ -43,6 +44,29 @@ class Provision(ProvisionBase, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     act_id: int = Field(foreign_key="acts.id", index=True, ondelete="CASCADE")
+
+
+def to_provision_document(provision: Provision, act: Act) -> ProvisionDocument:
+    if provision.id is None:
+        raise ValueError(f"Provision {provision.eli_id!r} is missing a database id.")
+    return ProvisionDocument(
+        eli_id=provision.eli_id,
+        content=provision.content,
+        chapter_title=provision.chapter_title,
+        section_number=provision.section_number,
+        section_title=provision.section_title,
+        citation=Citation(
+            provision_id=provision.id,
+            document_version=act.version,
+            section_type=parse_section_type(provision.section_type),
+            article_number=provision.article_number,
+            annex_number=provision.annex_number,
+            recital_number=provision.recital_number,
+            chapter_number=provision.chapter_number,
+            title=provision.title,
+            src_url=act.src_url,
+        ),
+    )
 
 
 class ChunkBase(SQLModel):

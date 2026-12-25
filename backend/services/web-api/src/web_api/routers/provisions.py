@@ -4,16 +4,18 @@ from fastapi import APIRouter, HTTPException, Path
 from sqlalchemy import select
 from sqlmodel import col
 
-from rag_core.documents.models import Act, Provision
-from rag_core.documents.schemas import Citation, ProvisionDocument, parse_section_type
+from rag_core.documents.models import Act, Provision, to_provision_document
+from rag_core.documents.schemas import ProvisionDocument
 from web_api.deps import DbSessionDep
+
+MAX_PG_INT4 = 2_147_483_647
 
 router = APIRouter(prefix="/provisions")
 
 
 @router.get("/{provision_id}", tags=["provisions"])
 async def get_provision_by_id(
-    provision_id: Annotated[int, Path(gt=0)],
+    provision_id: Annotated[int, Path(gt=0, le=MAX_PG_INT4)],
     db_session: DbSessionDep,
 ) -> ProvisionDocument:
     row = (
@@ -29,26 +31,7 @@ async def get_provision_by_id(
         )
 
     provision, act = row
-    if provision.id is None:
-        raise HTTPException(
-            status_code=500, detail=f"Provision {provision_id} is missing an id."
-        )
-
-    return ProvisionDocument(
-        eli_id=provision.eli_id,
-        content=provision.content,
-        chapter_title=provision.chapter_title,
-        section_number=provision.section_number,
-        section_title=provision.section_title,
-        citation=Citation(
-            provision_id=provision.id,
-            document_version=act.version,
-            section_type=parse_section_type(provision.section_type),
-            article_number=provision.article_number,
-            annex_number=provision.annex_number,
-            recital_number=provision.recital_number,
-            chapter_number=provision.chapter_number,
-            title=provision.title,
-            src_url=act.src_url,
-        ),
-    )
+    try:
+        return to_provision_document(provision, act)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

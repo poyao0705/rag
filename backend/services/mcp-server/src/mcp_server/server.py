@@ -29,7 +29,7 @@ from mcp_server.risk import (
 )
 from rag_core.config import settings
 from rag_core.db import create_db_engine, create_sessionmaker
-from rag_core.documents.models import Act, Provision
+from rag_core.documents.models import Act, Provision, to_provision_document
 from rag_core.documents.retrieval.contracts import (
     QueryEmbedder,
     RetrievalRequest,
@@ -37,11 +37,9 @@ from rag_core.documents.retrieval.contracts import (
 )
 from rag_core.documents.retrieval.hybrid import HybridRetriever
 from rag_core.documents.schemas import (
-    Citation,
     ProvisionDocument,
     SectionType,
     build_eli_id,
-    parse_section_type,
 )
 from rag_core.embeddings import OpenAIQueryEmbedder, create_openai_client
 
@@ -151,27 +149,10 @@ async def get_provision(
             )
 
         provision, act = row
-        if provision.id is None:
-            raise ToolError(f"Provision {eli_id!r} is missing a database id.")
-
-        return ProvisionDocument(
-            eli_id=provision.eli_id,
-            content=provision.content,
-            chapter_title=provision.chapter_title,
-            section_number=provision.section_number,
-            section_title=provision.section_title,
-            citation=Citation(
-                provision_id=provision.id,
-                document_version=act.version,
-                section_type=parse_section_type(provision.section_type),
-                article_number=provision.article_number,
-                annex_number=provision.annex_number,
-                recital_number=provision.recital_number,
-                chapter_number=provision.chapter_number,
-                title=provision.title,
-                src_url=act.src_url,
-            ),
-        )
+        try:
+            return to_provision_document(provision, act)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
 
 
 async def classify_ai_risk(

@@ -201,6 +201,7 @@ def test_get_provision_by_id_returns_document_404_and_422() -> None:
             ) as client:
                 ok_response = await client.get("/api/provisions/313")
                 bad_id_response = await client.get("/api/provisions/0")
+                overflow_id_response = await client.get("/api/provisions/2147483648")
 
                 app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
                     first_row=None
@@ -226,6 +227,7 @@ def test_get_provision_by_id_returns_document_404_and_422() -> None:
             "src_url": "https://eur-lex.europa.eu/ai-act",
         }
         assert bad_id_response.status_code == 422
+        assert overflow_id_response.status_code == 422
         assert missing_response.status_code == 404
 
     asyncio.run(_run())

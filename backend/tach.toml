@@ -35,7 +35,7 @@ depends_on = []
 
 [[modules]]
 path = "rag_core.documents.models"
-depends_on = ["rag_core.embeddings"]
+depends_on = ["rag_core.documents.schemas", "rag_core.embeddings"]
 
 [[modules]]
 path = "rag_core.documents.retrieval"
