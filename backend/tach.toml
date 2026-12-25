@@ -51,11 +51,16 @@ depends_on = ["web_api.agents"]
 
 [[modules]]
 path = "web_api.lifespan"
-depends_on = ["rag_core.config", "rag_core.logging", "web_api.agents"]
+depends_on = ["rag_core.config", "rag_core.db", "rag_core.logging", "web_api.agents"]
 
 [[modules]]
 path = "web_api.routers"
-depends_on = ["web_api.agents", "web_api.deps"]
+depends_on = [
+  "rag_core.documents.models",
+  "rag_core.documents.schemas",
+  "web_api.agents",
+  "web_api.deps",
+]
 
 [[modules]]
 path = "web_api.main"

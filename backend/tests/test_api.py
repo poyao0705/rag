@@ -9,13 +9,42 @@ from fastmcp import FastMCP
 from mcp.client.caching import CacheConfig
 from mcp.shared.exceptions import MCPError
 from pydantic_ai.models.test import TestModel
+from sqlalchemy.exc import OperationalError
 
 from rag_core.config import Settings
+from rag_core.documents.models import Act, Provision
 from rag_core.documents.retrieval.contracts import RetrievedChunk
 from rag_core.documents.schemas import Citation
 from web_api.agents.agent import agent, create_mcp_toolset
-from web_api.deps import get_mcp_toolset
+from web_api.deps import get_db_session, get_mcp_toolset
 from web_api.main import app
+
+
+class _FakeDbResult:
+    def __init__(self, first_row: Any = None) -> None:
+        self._first_row = first_row
+
+    def first(self) -> Any:
+        return self._first_row
+
+
+class _FakeDbSession:
+    def __init__(
+        self,
+        *,
+        first_row: Any = None,
+        scalar_error: Exception | None = None,
+    ) -> None:
+        self._first_row = first_row
+        self._scalar_error = scalar_error
+
+    async def scalar(self, stmt: Any) -> int:
+        if self._scalar_error is not None:
+            raise self._scalar_error
+        return 1
+
+    async def execute(self, stmt: Any) -> _FakeDbResult:
+        return _FakeDbResult(first_row=self._first_row)
 
 
 def _build_fake_mcp() -> FastMCP:
@@ -51,6 +80,7 @@ def test_health_returns_200_with_live_mcp_tool_count() -> None:
         toolset = create_mcp_toolset(_build_fake_mcp())
         async with toolset:
             app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+            app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
             try:
                 transport = httpx.ASGITransport(app=app)
                 async with httpx.AsyncClient(
@@ -59,9 +89,15 @@ def test_health_returns_200_with_live_mcp_tool_count() -> None:
                     response = await client.get("/health")
             finally:
                 app.dependency_overrides.pop(get_mcp_toolset, None)
+                app.dependency_overrides.pop(get_db_session, None)
 
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "mcp_ok": True, "mcp_tools": 2}
+        assert response.json() == {
+            "status": "ok",
+            "mcp_ok": True,
+            "db_ok": True,
+            "mcp_tools": 2,
+        }
 
     asyncio.run(_run())
 
@@ -83,6 +119,7 @@ def test_health_returns_503_when_mcp_probe_fails(exc: Exception) -> None:
 
     async def _run() -> None:
         app.dependency_overrides[get_mcp_toolset] = lambda: fake_toolset
+        app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
         try:
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
@@ -91,9 +128,105 @@ def test_health_returns_503_when_mcp_probe_fails(exc: Exception) -> None:
                 response = await client.get("/health")
         finally:
             app.dependency_overrides.pop(get_mcp_toolset, None)
+            app.dependency_overrides.pop(get_db_session, None)
 
         assert response.status_code == 503
-        assert response.json() == {"status": "error", "mcp_ok": False}
+        assert response.json() == {
+            "status": "error",
+            "mcp_ok": False,
+            "db_ok": True,
+        }
+
+    asyncio.run(_run())
+
+
+def test_health_returns_503_when_db_probe_fails() -> None:
+    async def _run() -> None:
+        toolset = create_mcp_toolset(_build_fake_mcp())
+        async with toolset:
+            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+            app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
+                scalar_error=OperationalError("SELECT 1", {}, Exception("db down"))
+            )
+            try:
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as client:
+                    response = await client.get("/health")
+            finally:
+                app.dependency_overrides.pop(get_mcp_toolset, None)
+                app.dependency_overrides.pop(get_db_session, None)
+
+        assert response.status_code == 503
+        assert response.json() == {
+            "status": "error",
+            "mcp_ok": True,
+            "db_ok": False,
+        }
+
+    asyncio.run(_run())
+
+
+def test_get_provision_by_id_returns_document_404_and_422() -> None:
+    act = Act(
+        id=1,
+        version="consolidated",
+        content_hash="abc",
+        src_url="https://eur-lex.europa.eu/ai-act",
+        celex_id="02024R1689",
+    )
+    provision = Provision(
+        id=313,
+        act_id=1,
+        eli_id="art_6",
+        section_type="article",
+        article_number="6",
+        chapter_number="III",
+        chapter_title="HIGH-RISK AI SYSTEMS",
+        section_number="1",
+        section_title="Classification of AI systems as high-risk",
+        title="Classification rules for high-risk AI systems",
+        content="Full unchunked statutory text of Article 6.",
+    )
+
+    async def _run() -> None:
+        app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
+            first_row=(provision, act)
+        )
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                ok_response = await client.get("/api/provisions/313")
+                bad_id_response = await client.get("/api/provisions/0")
+
+                app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
+                    first_row=None
+                )
+                missing_response = await client.get("/api/provisions/999999")
+        finally:
+            app.dependency_overrides.pop(get_db_session, None)
+
+        assert ok_response.status_code == 200
+        body = ok_response.json()
+        assert body["eli_id"] == "art_6"
+        assert body["content"] == "Full unchunked statutory text of Article 6."
+        assert body["chapter_title"] == "HIGH-RISK AI SYSTEMS"
+        assert body["citation"] == {
+            "provision_id": 313,
+            "document_version": "consolidated",
+            "section_type": "article",
+            "article_number": "6",
+            "annex_number": None,
+            "recital_number": None,
+            "chapter_number": "III",
+            "title": "Classification rules for high-risk AI systems",
+            "src_url": "https://eur-lex.europa.eu/ai-act",
+        }
+        assert bad_id_response.status_code == 422
+        assert missing_response.status_code == 404
 
     asyncio.run(_run())
 
@@ -213,6 +346,7 @@ def test_health_bypasses_mcp_tool_list_cache() -> None:
             assert len(await toolset.list_tools()) == 1
 
             app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+            app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
             try:
                 transport = httpx.ASGITransport(app=app)
                 async with httpx.AsyncClient(
@@ -221,8 +355,14 @@ def test_health_bypasses_mcp_tool_list_cache() -> None:
                     response = await client.get("/health")
             finally:
                 app.dependency_overrides.pop(get_mcp_toolset, None)
+                app.dependency_overrides.pop(get_db_session, None)
 
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "mcp_ok": True, "mcp_tools": 2}
+        assert response.json() == {
+            "status": "ok",
+            "mcp_ok": True,
+            "db_ok": True,
+            "mcp_tools": 2,
+        }
 
     asyncio.run(_run())

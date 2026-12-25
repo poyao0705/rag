@@ -10,7 +10,7 @@ dependencies = [
   "logfire>=6.2.0",
   "openai>=3.68.0",
   "pydantic-ai>=2.78.0",
-  "rag-core",
+  "rag-core[db]",
 ]
 
 [tool.uv.sources]

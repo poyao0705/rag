@@ -19,14 +19,14 @@ Chosen option: **"Single root `uv` workspace (`packages/rag-core`, `services/web
 
 ### Rationale
 
-- **Minimal runtime footprint for `web-api`:** `services/web-api` depends on base `rag-core` only—zero Postgres, SQLAlchemy, ParadeDB, Alembic, or HTML-parsing dependencies, and `Settings` allows `POSTGRES_*` credentials to remain unset in `web-api` deployments.
+- **Scoped DB access for `web-api`:** `services/web-api` depends on `rag-core[db]` for direct CRUD/provision reads (and future chat history persistence) while `tach.toml` still forbids `web_api` from importing `rag_core.documents.retrieval` or `rag_core.embeddings`, keeping hybrid search and embedding logic isolated in `mcp-server`.
 - **Single lockfile, atomic refactors:** Sharing one root `uv.lock` lets cross-cutting schema changes (`Citation`, `Settings`) land in one PR and stay verified by a single `./scripts/check.sh` and CI pipeline.
-- **Enforced architectural boundary:** Root `tach.toml` statically forbids `web_api` from importing `rag_core.db`, `rag_core.embeddings`, `rag_core.documents.models`, or `rag_core.documents.retrieval`, turning the ADR-004 process boundary into a build-time invariant.
+- **Enforced architectural boundary:** Root `tach.toml` statically forbids `web_api` from importing `rag_core.embeddings` or `rag_core.documents.retrieval`, preserving the ADR-004 retrieval boundary as a build-time invariant.
 - **Simpler than two shared packages:** Using `rag-core[db]` keeps shared config, schemas, models, and retrieval discoverable under one `rag_core` namespace while still giving `mcp-server` and `ingest` the DB extras (`rag-core[db]`) and `web-api` only pure-Python dependencies.
 
 ### Consequences
 
-- Good, because `web-api` can be deployed and run without DB drivers or Postgres credentials.
+- Good, because `web-api` can perform direct primary-key/CRUD queries (such as fetching full provisions for citation drawers or persisting chat history) without adding extra MCP round trips, while hybrid retrieval and embeddings remain isolated in `mcp-server`.
 - Good, because `mcp-server`, `web-api`, and `ingest` have explicit, minimal dependency graphs (`pyproject.toml` per unit) while sharing one lockfile.
 - Good, because `tach check` prevents accidental coupling back into `web-api`.
 - Bad, because `rag-core`'s `db` extra relies on import discipline (enforced by `tach`)—importing `rag_core.db` or `rag_core.documents.models` in a `web-api`-only environment would fail at runtime with `ModuleNotFoundError`.

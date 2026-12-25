@@ -8,10 +8,12 @@ from asgi_correlation_id import CorrelationIdMiddleware, correlation_id
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from mcp.shared.exceptions import MCPError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from rag_core.config import settings
-from web_api.deps import McpToolsetDep
+from web_api.deps import DbSessionDep, McpToolsetDep
 from web_api.lifespan import lifespan
 from web_api.routers import api
 
@@ -56,17 +58,37 @@ app.add_middleware(CorrelationIdMiddleware)
 
 
 @app.get("/health")
-async def health(mcp_toolset: McpToolsetDep) -> JSONResponse:
+async def health(
+    mcp_toolset: McpToolsetDep,
+    db_session: DbSessionDep,
+) -> JSONResponse:
+    mcp_ok = False
+    mcp_tools: int | None = None
     try:
         tools = await mcp_toolset.client.list_tools(cache_mode="bypass")
+        mcp_ok = True
+        mcp_tools = len(tools)
     except (httpx.HTTPError, MCPError, OSError, RuntimeError, TimeoutError) as exc:
-        logger.warning("health_check_failed", error=str(exc))
-        return JSONResponse(
-            status_code=503,
-            content={"status": "error", "mcp_ok": False},
-        )
-    else:
+        logger.warning("health_check_mcp_failed", error=str(exc))
+
+    db_ok = False
+    try:
+        await db_session.scalar(text("SELECT 1"))
+        db_ok = True
+    except (OSError, SQLAlchemyError, RuntimeError, TimeoutError) as exc:
+        logger.warning("health_check_db_failed", error=str(exc))
+
+    if mcp_ok and db_ok:
         return JSONResponse(
             status_code=200,
-            content={"status": "ok", "mcp_ok": True, "mcp_tools": len(tools)},
+            content={
+                "status": "ok",
+                "mcp_ok": True,
+                "db_ok": True,
+                "mcp_tools": mcp_tools,
+            },
         )
+    return JSONResponse(
+        status_code=503,
+        content={"status": "error", "mcp_ok": mcp_ok, "db_ok": db_ok},
+    )
