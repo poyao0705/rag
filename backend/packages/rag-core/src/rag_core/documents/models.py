@@ -74,9 +74,9 @@ class ChunkBase(SQLModel):
     content: str
     document_version: str = Field(index=True)
     section_type: str = Field(index=True)
-    article_number: str | None = Field(default=None, index=True)
-    annex_number: str | None = Field(default=None, index=True)
-    recital_number: int | None = Field(default=None, index=True)
+    article_number: str | None = None
+    annex_number: str | None = None
+    recital_number: int | None = None
     chapter_number: str | None = Field(default=None, index=True)
     title: str
     src_url: str
@@ -112,9 +112,6 @@ Index(
     ParadeDBField(chunks_table.c.title),
     ParadeDBField(chunks_table.c.document_version, tokenizer=tokenizer.literal()),
     ParadeDBField(chunks_table.c.section_type, tokenizer=tokenizer.literal()),
-    ParadeDBField(chunks_table.c.article_number, tokenizer=tokenizer.literal()),
-    ParadeDBField(chunks_table.c.annex_number, tokenizer=tokenizer.literal()),
-    ParadeDBField(chunks_table.c.recital_number),
     ParadeDBField(chunks_table.c.chapter_number, tokenizer=tokenizer.literal()),
     postgresql_using="paradedb",
 )
