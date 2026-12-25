@@ -14,6 +14,7 @@ import { Route as AboutRouteImport } from './routes/about'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as DemoTanstackQueryRouteImport } from './routes/demo/tanstack-query'
+import { Route as ApiProvisionsProvisionIdRouteImport } from './routes/api/provisions/$provisionId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +41,12 @@ const DemoTanstackQueryRoute = DemoTanstackQueryRouteImport.update({
   path: '/demo/tanstack-query',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiProvisionsProvisionIdRoute =
+  ApiProvisionsProvisionIdRouteImport.update({
+    id: '/api/provisions/$provisionId',
+    path: '/api/provisions/$provisionId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -47,6 +54,7 @@ export interface FileRoutesByFullPath {
   '/chat': typeof ChatRoute
   '/api/chat': typeof ApiChatRoute
   '/demo/tanstack-query': typeof DemoTanstackQueryRoute
+  '/api/provisions/$provisionId': typeof ApiProvisionsProvisionIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -54,6 +62,7 @@ export interface FileRoutesByTo {
   '/chat': typeof ChatRoute
   '/api/chat': typeof ApiChatRoute
   '/demo/tanstack-query': typeof DemoTanstackQueryRoute
+  '/api/provisions/$provisionId': typeof ApiProvisionsProvisionIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -62,14 +71,33 @@ export interface FileRoutesById {
   '/chat': typeof ChatRoute
   '/api/chat': typeof ApiChatRoute
   '/demo/tanstack-query': typeof DemoTanstackQueryRoute
+  '/api/provisions/$provisionId': typeof ApiProvisionsProvisionIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/about' | '/chat' | '/api/chat' | '/demo/tanstack-query'
+  fullPaths:
+    | '/'
+    | '/about'
+    | '/chat'
+    | '/api/chat'
+    | '/demo/tanstack-query'
+    | '/api/provisions/$provisionId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/about' | '/chat' | '/api/chat' | '/demo/tanstack-query'
+  to:
+    | '/'
+    | '/about'
+    | '/chat'
+    | '/api/chat'
+    | '/demo/tanstack-query'
+    | '/api/provisions/$provisionId'
   id:
-    '__root__' | '/' | '/about' | '/chat' | '/api/chat' | '/demo/tanstack-query'
+    | '__root__'
+    | '/'
+    | '/about'
+    | '/chat'
+    | '/api/chat'
+    | '/demo/tanstack-query'
+    | '/api/provisions/$provisionId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -78,6 +106,7 @@ export interface RootRouteChildren {
   ChatRoute: typeof ChatRoute
   ApiChatRoute: typeof ApiChatRoute
   DemoTanstackQueryRoute: typeof DemoTanstackQueryRoute
+  ApiProvisionsProvisionIdRoute: typeof ApiProvisionsProvisionIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -117,6 +146,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DemoTanstackQueryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/provisions/$provisionId': {
+      id: '/api/provisions/$provisionId'
+      path: '/api/provisions/$provisionId'
+      fullPath: '/api/provisions/$provisionId'
+      preLoaderRoute: typeof ApiProvisionsProvisionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -126,6 +162,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChatRoute: ChatRoute,
   ApiChatRoute: ApiChatRoute,
   DemoTanstackQueryRoute: DemoTanstackQueryRoute,
+  ApiProvisionsProvisionIdRoute: ApiProvisionsProvisionIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

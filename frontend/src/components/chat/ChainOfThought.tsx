@@ -30,22 +30,10 @@ import {
   TraceLine,
   TraceTitle,
 } from "#/components/ui/trace";
+import { CitationSchema, formatCitationLabel, type Citation } from "#/lib/api/provisions";
 
 type AnyToolPart = ToolUIPart | DynamicToolUIPart;
 export type TraceStepPart = AnyToolPart | ReasoningUIPart;
-
-const CitationSchema = z.object({
-  provision_id: z.number(),
-  document_version: z.string(),
-  section_type: z.enum(["article", "annex", "recital"]),
-  article_number: z.string().nullable().optional(),
-  annex_number: z.string().nullable().optional(),
-  recital_number: z.number().nullable().optional(),
-  title: z.string(),
-  src_url: z.string(),
-});
-
-type CitationData = z.infer<typeof CitationSchema>;
 
 const SearchInputSchema = z.object({
   query: z.string(),
@@ -98,23 +86,6 @@ function parsePayload(raw: unknown): unknown {
   }
 }
 
-function formatCitationLabel(citation: CitationData): string {
-  if (citation.section_type === "article" && citation.article_number) {
-    return `Article ${citation.article_number}`;
-  }
-  if (citation.section_type === "annex" && citation.annex_number) {
-    return `Annex ${citation.annex_number}`;
-  }
-  if (
-    citation.section_type === "recital" &&
-    citation.recital_number !== null &&
-    citation.recital_number !== undefined
-  ) {
-    return `Recital ${citation.recital_number}`;
-  }
-  return citation.title;
-}
-
 function formatProvisionTarget(input: z.infer<typeof GetProvisionInputSchema>): string {
   const kind =
     input.section_type === "article"
@@ -125,9 +96,9 @@ function formatProvisionTarget(input: z.infer<typeof GetProvisionInputSchema>): 
   return `${kind} ${String(input.number)}`;
 }
 
-function dedupeCitations(citations: CitationData[]): CitationData[] {
+function dedupeCitations(citations: Citation[]): Citation[] {
   const seen = new Set<number>();
-  const unique: CitationData[] = [];
+  const unique: Citation[] = [];
   for (const citation of citations) {
     if (!seen.has(citation.provision_id)) {
       seen.add(citation.provision_id);
@@ -198,7 +169,7 @@ function StepItem({
   );
 }
 
-function CitationBadges({ citations }: { citations: CitationData[] }) {
+function CitationBadges({ citations }: { citations: Citation[] }) {
   if (citations.length === 0) {
     return null;
   }

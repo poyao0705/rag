@@ -2,10 +2,11 @@ import { useChat } from "@ai-sdk/react";
 import { createFileRoute } from "@tanstack/react-router";
 import type { UIMessage } from "ai";
 import { ArrowUpIcon, LoaderCircleIcon, MessageCircleDashedIcon, RotateCwIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
-import { Streamdown } from "streamdown";
+import { useId, useMemo, useRef, useState } from "react";
+import { Streamdown, type AllowedTags, type Components } from "streamdown";
 
 import { ChainOfThought, extractTraceParts } from "#/components/chat/ChainOfThought";
+import { ProvisionSheet } from "#/components/chat/ProvisionSheet";
 import { Bubble, BubbleContent } from "#/components/ui/bubble";
 import { Button } from "#/components/ui/button";
 import {
@@ -30,10 +31,19 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "#/components/ui/message-scroller";
+import { injectCitationTags } from "#/lib/citations";
 
 export const Route = createFileRoute("/chat")({
   component: Chat,
 });
+
+const ALLOWED_CITATION_TAGS: AllowedTags = {
+  "cite-ref": ["provision"],
+};
+
+type CitationTagComponents = Components & {
+  "cite-ref": React.ComponentType<{ provision?: string }>;
+};
 
 function getMessageText(message: UIMessage): string {
   return message.parts
@@ -111,8 +121,31 @@ function ChatComposer({ disabled, onSend }: { disabled: boolean; onSend: (text: 
 
 function Chat() {
   const { messages, sendMessage, setMessages, status, error } = useChat();
+  const [selectedProvisionId, setSelectedProvisionId] = useState<number | null>(null);
   const isBusy = status === "submitted" || status === "streaming";
   const showPendingIndicator = status === "submitted" && messages.at(-1)?.role !== "assistant";
+
+  const markdownComponents = useMemo<CitationTagComponents>(
+    () => ({
+      "cite-ref": ({ provision }) => {
+        const provisionId = provision ? Number(provision) : Number.NaN;
+        if (!Number.isInteger(provisionId) || provisionId <= 0) {
+          return null;
+        }
+        return (
+          <button
+            type="button"
+            onClick={() => setSelectedProvisionId(provisionId)}
+            aria-label={`Inspect cited provision ${provisionId}`}
+            className="mx-0.5 inline-flex cursor-pointer items-center rounded border border-border bg-muted px-1.5 py-0.5 align-baseline font-mono text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            {`[cite:${provisionId}]`}
+          </button>
+        );
+      },
+    }),
+    [],
+  );
 
   return (
     <main className="mx-auto flex h-[calc(100dvh-10rem)] min-h-[28rem] w-full max-w-3xl flex-col px-4 pt-6">
@@ -132,7 +165,10 @@ function Chat() {
               size="icon-sm"
               aria-label="Reset conversation"
               isDisabled={isBusy || messages.length === 0}
-              onPress={() => setMessages([])}
+              onPress={() => {
+                setSelectedProvisionId(null);
+                setMessages([]);
+              }}
             >
               <RotateCwIcon aria-hidden="true" />
             </Button>
@@ -189,9 +225,11 @@ function Chat() {
                               {text ? (
                                 <Streamdown
                                   isAnimating={isMessageStreaming}
+                                  allowedTags={ALLOWED_CITATION_TAGS}
+                                  components={markdownComponents}
                                   className="space-y-3 text-sm leading-relaxed"
                                 >
-                                  {text}
+                                  {injectCitationTags(text)}
                                 </Streamdown>
                               ) : null}
                             </MessageContent>
@@ -237,6 +275,11 @@ function Chat() {
           </div>
         </div>
       </MessageScrollerProvider>
+
+      <ProvisionSheet
+        provisionId={selectedProvisionId}
+        onClose={() => setSelectedProvisionId(null)}
+      />
     </main>
   );
 }
