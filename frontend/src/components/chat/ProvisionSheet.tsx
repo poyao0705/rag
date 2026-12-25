@@ -24,6 +24,7 @@ export function ProvisionSheet({
     queryKey: ["provision", provisionId],
     queryFn: provisionId !== null ? ({ signal }) => fetchProvision(provisionId, signal) : skipToken,
     staleTime: Infinity,
+    retry: false,
   });
 
   const provision = query.data;

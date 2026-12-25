@@ -9,7 +9,7 @@ export const CitationSchema = z.object({
   recital_number: z.number().int().positive().nullable().optional(),
   chapter_number: z.string().nullable().optional(),
   title: z.string(),
-  src_url: z.string(),
+  src_url: z.url({ protocol: /^https?$/ }),
 });
 
 export type Citation = z.infer<typeof CitationSchema>;
