@@ -34,13 +34,21 @@ from rag_core.logging import setup_logging
 
 logger = structlog.get_logger()
 
+CHUNK_SIZE = 450
+CHUNK_OVERLAP = 50
+
 TEXT_SPLITTER = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
     model_name=settings.embedding_model,
-    chunk_size=450,
-    chunk_overlap=50,
+    chunk_size=CHUNK_SIZE,
+    chunk_overlap=CHUNK_OVERLAP,
     separators=["\n\n", "\n", ". ", "; ", " ", ""],
     keep_separator="end",
 )
+
+
+def _compute_content_hash(html: str) -> str:
+    payload = f"{settings.embedding_model}:{CHUNK_SIZE}:{CHUNK_OVERLAP}\n{html}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _to_provision(raw: ExtractedProvision) -> ProvisionBase:
@@ -144,7 +152,7 @@ async def ingest_source(
         version=source["version"],
         celex_id=source["celex_id"],
         src_url=url,
-        content_hash=hashlib.sha256(html.encode("utf-8")).hexdigest(),
+        content_hash=_compute_content_hash(html),
     )
 
     async with sessionmaker() as session:

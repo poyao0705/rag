@@ -14,10 +14,10 @@ from sqlalchemy.sql import Delete, Select
 from ingest import ingest as ingest_module
 from ingest.extraction import (
     CELLAR_CELEX_BASE_URL,
+    ExtractedProvision,
     _extract_annex_title,
     _extract_division_title,
     _is_data_table,
-    _provision_key,
     clean_block_text,
     clean_soup,
     extract_provisions,
@@ -28,8 +28,19 @@ from ingest.ingest import (
     fetch_source_html,
     ingest_source,
 )
+from rag_core.config import settings
 from rag_core.documents.models import ProvisionBase
 from rag_core.embeddings import EMBEDDING_DIM
+
+
+def _provision_key(p: ExtractedProvision) -> tuple[str, str]:
+    section = p["section_type"]
+    num = (
+        p.get("article_number")
+        or p.get("annex_number")
+        or str(p.get("recital_number", ""))
+    )
+    return (section, str(num))
 
 
 def test_preserves_exponent_and_cleans_footnote_parens() -> None:
@@ -855,5 +866,35 @@ def test_ingest_source_deletes_removed_provisions_only_for_updated_act() -> None
         assert (cons_act_id, "anx_III") not in db.provisions
         assert not any(k[0] == removed_prov_id for k in db.chunks)
         assert (orig_act_id, "anx_III") in db.provisions
+
+    asyncio.run(_run())
+
+
+def test_ingest_source_reingests_when_embedding_model_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    html = _make_html(num_art5_paragraphs=2)
+    source = {"version": "original", "celex_id": "32024R1689"}
+    db = InMemoryDB()
+    fake_openai = FakeEmbeddingClient()
+
+    async def _run() -> None:
+        async with _mock_http_client({"32024R1689": html}) as http_client:
+            await ingest_source(
+                http_client,
+                cast(AsyncOpenAI, fake_openai),
+                db.sessionmaker(),
+                source,
+            )
+            assert db.commits == 1
+
+            monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+            await ingest_source(
+                http_client,
+                cast(AsyncOpenAI, fake_openai),
+                db.sessionmaker(),
+                source,
+            )
+            assert db.commits == 2
 
     asyncio.run(_run())
