@@ -1,6 +1,6 @@
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import structlog
 from fastmcp import FastMCP
@@ -105,19 +105,19 @@ def _attach_citations_chunk(
     )
     if isinstance(result, ToolReturn):
         existing = result.metadata
+        if isinstance(existing, dict):
+            logger.debug(
+                "skip_data_citations_for_dict_metadata",
+                tool_call_id=tool_call_id,
+            )
+            return result
         if existing is None:
             merged: object = [chunk]
-        elif isinstance(existing, list):
-            merged = [*existing, chunk]
-        elif isinstance(existing, tuple):
+        elif isinstance(existing, list | tuple):
             merged = [*existing, chunk]
         else:
             merged = [existing, chunk]
-        return ToolReturn(
-            return_value=result.return_value,
-            content=result.content,
-            metadata=merged,
-        )
+        return replace(result, metadata=merged)
     return ToolReturn(return_value=result, metadata=[chunk])
 
 

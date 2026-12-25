@@ -347,12 +347,15 @@ def test_verify_citations_allows_prior_turn_classify_ai_risk_history() -> None:
     assert {101, 102}.issubset(deps.retrieved_citations)
 
 
-def test_attach_citations_chunk_preserves_existing_tool_return_metadata() -> None:
+def test_attach_citations_chunk_preserves_existing_tool_return_fields_and_metadata() -> (
+    None
+):
     existing_chunk = DataChunk(type="data-custom", id="c1", data={"ok": True})
     original = ToolReturn(
         return_value={"citation": _citation(42, "5").model_dump()},
         content=["extra"],
         metadata=[existing_chunk],
+        tools=["deferred_tool"],
     )
 
     wrapped = _attach_citations_chunk(
@@ -362,6 +365,7 @@ def test_attach_citations_chunk_preserves_existing_tool_return_metadata() -> Non
     assert isinstance(wrapped, ToolReturn)
     assert wrapped.return_value == original.return_value
     assert wrapped.content == ["extra"]
+    assert wrapped.tools == ["deferred_tool"]
     assert isinstance(wrapped.metadata, list)
     assert len(wrapped.metadata) == 2
     assert wrapped.metadata[0] == existing_chunk
@@ -370,3 +374,17 @@ def test_attach_citations_chunk_preserves_existing_tool_return_metadata() -> Non
         id="call-42",
         data=[_citation(42, "5").model_dump(mode="json")],
     )
+
+
+def test_attach_citations_chunk_preserves_dict_tool_return_metadata() -> None:
+    mcp_app_metadata = {"mcp_app": {"uri": "ui://example"}}
+    original = ToolReturn(
+        return_value={"citation": _citation(42, "5").model_dump()},
+        metadata=mcp_app_metadata,
+    )
+
+    wrapped = _attach_citations_chunk(original, "call-42", [_citation(42, "5")])
+
+    assert wrapped is original
+    assert isinstance(wrapped, ToolReturn)
+    assert wrapped.metadata == mcp_app_metadata

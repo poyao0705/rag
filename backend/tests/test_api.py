@@ -338,6 +338,7 @@ def test_chats_endpoint_streams_deduped_data_citations_and_omits_when_empty() ->
             event for event in events if event.get("type") == "data-citations"
         ]
 
+        assert set(tool_calls_by_name) == {"search_ai_act", "get_provision"}
         assert len(citation_events) == 1
         assert citation_events[0]["id"] == tool_calls_by_name["search_ai_act"]
         assert citation_events[0]["data"] == [
