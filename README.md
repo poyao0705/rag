@@ -6,7 +6,7 @@ Hybrid BM25 + pgvector RAG, streaming citation-verified agent, and TanStack Star
 
 - [`backend/`](backend): Python `uv` workspace
   - [`backend/packages/rag-core`](backend/packages/rag-core): shared config, logging, schemas (`rag-core`), and DB/retrieval layer (`rag-core[db]`).
-  - [`backend/services/web-api`](backend/services/web-api): FastAPI + PydanticAI agent (depends on `rag-core` only—no ParadeDB/SQLAlchemy dependencies).
+  - [`backend/services/web-api`](backend/services/web-api): FastAPI + PydanticAI agent (uses `rag-core[db]` for direct provision reads and DB health checks, while keeping retrieval/embeddings isolated in `mcp-server`).
   - [`backend/services/mcp-server`](backend/services/mcp-server): standalone FastMCP server over Streamable HTTP (depends on `rag-core[db]`).
   - [`backend/jobs/ingest`](backend/jobs/ingest): EUR-Lex corpus ingestion job (depends on `rag-core[db]`).
   - [`backend/migrations`](backend/migrations): Alembic database migrations (depends on `rag-core[db]`).
@@ -47,7 +47,7 @@ Hybrid BM25 + pgvector RAG, streaming citation-verified agent, and TanStack Star
    ```
 
    - FastMCP Streamable HTTP endpoint: `http://127.0.0.1:8001/mcp`
-   - FastAPI HTTP & SSE server: `http://127.0.0.1:8000` (`GET /health`, `POST /api/chats`)
+   - FastAPI HTTP & SSE server: `http://127.0.0.1:8000` (`GET /health`, `POST /api/chats`, `GET /api/provisions/{provision_id}`)
    - Frontend dev server: `http://127.0.0.1:3000`
 
 4. **Per-service backend production installs (e.g. separate Docker images):**
