@@ -9,7 +9,7 @@ from fastmcp.client.transports import ClientTransport
 from mcp.client.caching import CacheConfig
 from openai import AsyncOpenAI
 from pydantic import ValidationError
-from pydantic_ai import Agent, ModelRetry, RunContext, ToolReturn, UsageLimits
+from pydantic_ai import Agent, ModelRetry, RunContext, UsageLimits
 from pydantic_ai.mcp import CallToolFunc, MCPToolset, ToolResult
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.openai import OpenAIResponsesModel
@@ -63,33 +63,32 @@ class AgentDeps:
     traces: list[ToolTrace] = field(default_factory=list)
 
 
-def extract_citations(payload: object) -> list[Citation]:
-    if isinstance(payload, ToolReturn):
-        return extract_citations(payload.return_value)
-    if isinstance(payload, list):
-        return [c for item in payload for c in extract_citations(item)]
-    if not isinstance(payload, dict):
-        return []
-
-    citations = extract_citations(payload.get("result"))
-    for key in ("citation", "citations"):
-        raw = payload.get(key)
-        for entry in raw if isinstance(raw, list) else (raw,):
-            if isinstance(entry, Citation | dict):
+def extract_citations(
+    payload: object, *, tool_name: str | None = None
+) -> list[Citation]:
+    items = payload if isinstance(payload, list) else [payload]
+    seen: dict[int, Citation] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key in ("citation", "citations"):
+            raw = item.get(key)
+            if raw is None:
+                continue
+            for entry in raw if isinstance(raw, list) else (raw,):
                 try:
-                    citations.append(Citation.model_validate(entry))
+                    citation = (
+                        entry
+                        if isinstance(entry, Citation)
+                        else Citation.model_validate(entry)
+                    )
                 except ValidationError as exc:
-                    logger.debug("invalid_citation_payload", error=str(exc))
-    return citations
-
-
-def _summarize_output(result: object, citations: list[Citation]) -> str:
-    if isinstance(result, ToolReturn):
-        result = result.return_value
-    if citations:
-        ids = [c.provision_id for c in citations]
-        return f"{len(citations)} citation(s): provision_ids={ids[:10]}"
-    return str(result)[:200]
+                    logger.warning(
+                        "invalid_citation_payload", tool=tool_name, error=str(exc)
+                    )
+                    continue
+                seen.setdefault(citation.provision_id, citation)
+    return list(seen.values())
 
 
 async def process_mcp_tool_call(
@@ -124,11 +123,15 @@ async def process_mcp_tool_call(
         raise
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
-    citations = extract_citations(result)
+    citations = extract_citations(result, tool_name=name)
     for citation in citations:
         ctx.deps.retrieved_citations[citation.provision_id] = citation
 
-    summary = _summarize_output(result, citations)
+    summary = (
+        f"{len(citations)} citation(s): provision_ids={[c.provision_id for c in citations][:10]}"
+        if citations
+        else str(result)[:200]
+    )
     ctx.deps.traces.append(
         ToolTrace(
             tool_name=name,
@@ -196,16 +199,17 @@ def verify_citations(ctx: RunContext[AgentDeps], output: str) -> str:
     if not raw_tags:
         return output
 
-    valid_ids = set(ctx.deps.retrieved_citations)
     for message in ctx.messages:
         for part in message.parts:
             if isinstance(part, ToolReturnPart):
-                for citation in extract_citations(part.content):
+                for citation in extract_citations(
+                    part.content, tool_name=part.tool_name
+                ):
                     ctx.deps.retrieved_citations.setdefault(
                         citation.provision_id, citation
                     )
-                    valid_ids.add(citation.provision_id)
 
+    valid_ids = ctx.deps.retrieved_citations
     valid_tags = {str(pid) for pid in valid_ids}
     invalid_tags = sorted({raw for raw in raw_tags if raw not in valid_tags})
     if invalid_tags:
