@@ -159,7 +159,7 @@ def parse_float(val: object, label: str = "value") -> float:
 
 
 def try_positive_int(raw: str) -> int | None:
-    if not raw.isdigit():
+    if not (raw.isascii() and raw.isdigit()):
         return None
     try:
         parsed = int(raw)
@@ -1377,6 +1377,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
     deltas: list[str] = []
     event_types: list[str] = []
     error_events: list[dict[str, object]] = []
+    abort_events: list[dict[str, object]] = []
+    rejected_attempts = 0
     malformed_sse_lines: list[str] = []
     saw_done = False
     status_code: int | None = None
@@ -1417,7 +1419,12 @@ def cmd_chat(args: argparse.Namespace) -> int:
                     event_types.append(etype)
                 if etype == "error":
                     error_events.append({str(k): v for k, v in evt.items()})
-                if etype == "text-delta" and isinstance(evt.get("delta"), str):
+                elif etype == "abort":
+                    abort_events.append({str(k): v for k, v in evt.items()})
+                elif etype == "data-model-response-rejected":
+                    deltas.clear()
+                    rejected_attempts += 1
+                elif etype == "text-delta" and isinstance(evt.get("delta"), str):
                     deltas.append(str(evt["delta"]))
     except (OSError, http.client.HTTPException) as exc:
         transport_error = f"{type(exc).__name__}: {exc}"
@@ -1448,6 +1455,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
         and saw_done
         and bool(answer.strip())
         and not error_events
+        and not abort_events
         and not malformed_sse_lines
         and not malformed_tags
         and not unresolved_ids
@@ -1465,12 +1473,15 @@ def cmd_chat(args: argparse.Namespace) -> int:
         "request": req_body,
         "status_code": status_code,
         "content_type": content_type,
+        "x_vercel_ai_ui_message_stream": headers.get("x-vercel-ai-ui-message-stream"),
         "x_request_id": headers.get("x-request-id"),
         "transport_error": transport_error,
         "saw_done": saw_done,
         "event_count": len(event_types),
         "distinct_event_types": sorted(set(event_types)),
+        "rejected_attempts": rejected_attempts,
         "error_events": error_events,
+        "abort_events": abort_events,
         "malformed_sse_lines": malformed_sse_lines,
         "answer": answer,
         "cite_tags": raw_cite_tags,

@@ -110,7 +110,8 @@ Use `.agents/skills/verify-rag/scripts/control_rag.py` with real routes, MCP too
   --expect-error \
   --artifact provision/recital-consolidated-error.json
 
-# Drive HTTP GET /api/provisions/{provision_id} (200 full document, 404 missing, 422 invalid)
+# Drive HTTP GET /api/provisions/{provision_id} (200 full document, 404 missing, 422 invalid;
+# provision_id is an auto-increment PK—derive it from `provision` output after re-seeding)
 .agents/skills/verify-rag/scripts/control_rag.py provision-http \
   --run-id "$RUN_ID" \
   --provision-id 312 \
