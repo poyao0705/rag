@@ -6,6 +6,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
@@ -17,7 +18,7 @@ from rag_core.documents.retrieval.contracts import (
 )
 from rag_core.documents.retrieval.hybrid import HybridRetriever
 from rag_core.documents.schemas import Citation, build_eli_id
-from web_api.agents.agent import AgentDeps, verify_citations
+from web_api.agents.agent import verify_citations
 
 
 def _make_citation(provision_id: int) -> Citation:
@@ -50,15 +51,30 @@ class _FixedBranch:
         return self._results[: request.top_k]
 
 
-def _make_run_context(retrieved_ids: set[int]) -> RunContext[AgentDeps]:
-    deps = AgentDeps(
-        retrieved_citations={pid: _make_citation(pid) for pid in retrieved_ids}
+def _make_run_context(retrieved_ids: set[int]) -> RunContext[object]:
+    messages: list[ModelMessage] = (
+        [
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="search_ai_act",
+                        tool_call_id="call_1",
+                        content=[
+                            {"citation": _make_citation(pid).model_dump()}
+                            for pid in sorted(retrieved_ids)
+                        ],
+                    )
+                ]
+            )
+        ]
+        if retrieved_ids
+        else []
     )
     return RunContext(
-        deps=deps,
+        deps=None,
         model=TestModel(),
         usage=RunUsage(),
-        messages=[],
+        messages=messages,
     )
 
 

@@ -11,7 +11,6 @@ from rag_core.config import settings
 from rag_core.db import create_db_engine, create_sessionmaker
 from rag_core.logging import setup_logging
 from web_api.agents.agent import (
-    AgentDeps,
     create_agent_model,
     create_agent_openai_client,
     create_mcp_toolset,
@@ -20,7 +19,7 @@ from web_api.agents.agent import (
 
 class State(TypedDict):
     agent_model: Model
-    mcp_toolset: MCPToolset[AgentDeps]
+    mcp_toolset: MCPToolset[object]
     sessionmaker: async_sessionmaker[AsyncSession]
 
 

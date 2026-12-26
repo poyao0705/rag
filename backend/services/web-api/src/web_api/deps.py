@@ -6,8 +6,6 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.models import Model
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from web_api.agents.agent import AgentDeps
-
 
 def get_agent_model(request: Request) -> Model:
     model = request.state.agent_model
@@ -16,7 +14,7 @@ def get_agent_model(request: Request) -> Model:
     return model
 
 
-def get_mcp_toolset(request: Request) -> MCPToolset[AgentDeps]:
+def get_mcp_toolset(request: Request) -> MCPToolset[object]:
     toolset = request.state.mcp_toolset
     if not isinstance(toolset, MCPToolset):
         raise TypeError("mcp_toolset is not initialized on request.state")
@@ -32,5 +30,5 @@ async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
 
 
 AgentModelDep = Annotated[Model, Depends(get_agent_model)]
-McpToolsetDep = Annotated[MCPToolset[AgentDeps], Depends(get_mcp_toolset)]
+McpToolsetDep = Annotated[MCPToolset[object], Depends(get_mcp_toolset)]
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]

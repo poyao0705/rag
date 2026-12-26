@@ -1,6 +1,5 @@
 import re
 import time
-from dataclasses import dataclass, field
 
 import structlog
 from fastmcp import FastMCP
@@ -48,21 +47,6 @@ DEFAULT_MCP_READ_TIMEOUT = 300.0
 type MCPTarget = FastMCP | ClientTransport | str
 
 
-@dataclass(frozen=True)
-class ToolTrace:
-    tool_name: str
-    args: dict[str, object]
-    status: str
-    latency_ms: float
-    output_summary: str
-
-
-@dataclass
-class AgentDeps:
-    retrieved_citations: dict[int, Citation] = field(default_factory=dict)
-    traces: list[ToolTrace] = field(default_factory=list)
-
-
 def extract_citations(
     payload: object, *, tool_name: str | None = None
 ) -> list[Citation]:
@@ -92,7 +76,7 @@ def extract_citations(
 
 
 async def process_mcp_tool_call(
-    ctx: RunContext[AgentDeps],
+    ctx: RunContext[object],
     call_tool: CallToolFunc,
     name: str,
     tool_args: dict[str, object],
@@ -103,15 +87,6 @@ async def process_mcp_tool_call(
     except Exception as exc:
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         summary = f"{type(exc).__name__}: {str(exc)[:200]}"
-        ctx.deps.traces.append(
-            ToolTrace(
-                tool_name=name,
-                args=tool_args,
-                status="error",
-                latency_ms=latency_ms,
-                output_summary=summary,
-            )
-        )
         logger.warning(
             "mcp_tool_call",
             tool=name,
@@ -124,22 +99,10 @@ async def process_mcp_tool_call(
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
     citations = extract_citations(result, tool_name=name)
-    for citation in citations:
-        ctx.deps.retrieved_citations[citation.provision_id] = citation
-
     summary = (
         f"{len(citations)} citation(s): provision_ids={[c.provision_id for c in citations][:10]}"
         if citations
         else str(result)[:200]
-    )
-    ctx.deps.traces.append(
-        ToolTrace(
-            tool_name=name,
-            args=tool_args,
-            status="ok",
-            latency_ms=latency_ms,
-            output_summary=summary,
-        )
     )
     logger.info(
         "mcp_tool_call",
@@ -156,7 +119,7 @@ def create_mcp_toolset(
     target: MCPTarget,
     *,
     cache: CacheConfig | bool = True,
-) -> MCPToolset[AgentDeps]:
+) -> MCPToolset[object]:
     client = FastMCPClient(
         target,
         cache=cache,
@@ -187,29 +150,22 @@ def create_agent_model(openai_client: AsyncOpenAI) -> OpenAIResponsesModel:
     )
 
 
-agent = Agent(
-    deps_type=AgentDeps,
-    instructions=SYSTEM_INSTRUCTIONS,
-)
+agent = Agent(instructions=SYSTEM_INSTRUCTIONS)
 
 
 @agent.output_validator
-def verify_citations(ctx: RunContext[AgentDeps], output: str) -> str:
+def verify_citations(ctx: RunContext[object], output: str) -> str:
     raw_tags = CITE_PATTERN.findall(output)
     if not raw_tags:
         return output
 
-    for message in ctx.messages:
-        for part in message.parts:
-            if isinstance(part, ToolReturnPart):
-                for citation in extract_citations(
-                    part.content, tool_name=part.tool_name
-                ):
-                    ctx.deps.retrieved_citations.setdefault(
-                        citation.provision_id, citation
-                    )
-
-    valid_ids = ctx.deps.retrieved_citations
+    valid_ids = {
+        citation.provision_id
+        for message in ctx.messages
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+        for citation in extract_citations(part.content, tool_name=part.tool_name)
+    }
     valid_tags = {str(pid) for pid in valid_ids}
     invalid_tags = sorted({raw for raw in raw_tags if raw not in valid_tags})
     if invalid_tags:

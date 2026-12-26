@@ -8,14 +8,14 @@ How should citations be represented across the MCP/API/UI boundary and verified 
 
 ## Considered Options
 
-- **Inline `[cite:<provision_id>]` markers + tool-call citation capture + `@agent.output_validator` (`ModelRetry`)** — Tools return structured `Citation` objects keyed by `provisions.id`; the LLM cites `[cite:<provision_id>]`; the tool-call hook records retrieved citations into per-request deps; `@agent.output_validator` rejects unretrieved or malformed tags inside the agent loop.
+- **Inline `[cite:<provision_id>]` markers + `ToolReturnPart` history inspection + `@agent.output_validator` (`ModelRetry`)** — Tools return structured `Citation` objects keyed by `provisions.id`; the LLM cites `[cite:<provision_id>]`; `@agent.output_validator` extracts retrieved provision IDs from `ToolReturnPart` messages in conversation history and rejects unretrieved or malformed tags inside the agent loop.
 - **Free-form legal prose parsing** — Let the LLM write arbitrary text like "Article 5(1) consolidated" and regex-parse it back to database rows.
 - **Structured JSON-only `output_type` without text streaming** — Force non-streaming JSON responses `{answer, cited_provision_ids}` on the chat endpoint.
 - **LLM-as-a-judge verification on every live turn** — Run a second LLM call per chat message to verify citations.
 
 ## Decision Outcome
 
-Chosen option: **"Inline `[cite:<provision_id>]` markers + tool-call citation capture + `@agent.output_validator` (`ModelRetry`)"**, because it makes citation verification deterministic and near-zero cost inside the agent loop, works across multi-turn conversations, and streams UI-ready citation metadata without letting the LLM fabricate URLs or titles.
+Chosen option: **"Inline `[cite:<provision_id>]` markers + `ToolReturnPart` history inspection + `@agent.output_validator` (`ModelRetry`)"**, because it makes citation verification deterministic and near-zero cost inside the agent loop, works across multi-turn conversations, and streams UI-ready citation metadata without letting the LLM fabricate URLs or titles.
 
 ### Rationale
 
