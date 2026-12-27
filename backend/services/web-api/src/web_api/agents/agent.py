@@ -41,7 +41,12 @@ before answering.
 insufficient evidence in the EU AI Act rather than guessing.
 """
 
-DEFAULT_USAGE_LIMITS = UsageLimits(tool_calls_limit=settings.agent_tool_calls_limit)
+DEFAULT_USAGE_LIMITS = UsageLimits(
+    request_limit=settings.agent_request_limit,
+    tool_calls_limit=settings.agent_tool_calls_limit,
+    input_tokens_limit=settings.agent_input_tokens_limit,
+    total_tokens_limit=settings.agent_total_tokens_limit,
+)
 DEFAULT_MCP_INIT_TIMEOUT = 5.0
 DEFAULT_MCP_READ_TIMEOUT = 300.0
 

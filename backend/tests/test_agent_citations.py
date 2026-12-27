@@ -318,7 +318,10 @@ def test_agent_model_configures_bounded_timeout_and_retries() -> None:
             )
 
     asyncio.run(_run())
+    assert DEFAULT_USAGE_LIMITS.request_limit == settings.agent_request_limit
     assert DEFAULT_USAGE_LIMITS.tool_calls_limit == settings.agent_tool_calls_limit
+    assert DEFAULT_USAGE_LIMITS.input_tokens_limit == settings.agent_input_tokens_limit
+    assert DEFAULT_USAGE_LIMITS.total_tokens_limit == settings.agent_total_tokens_limit
     toolset = create_mcp_toolset(_build_fake_mcp())
     assert toolset.max_retries == settings.mcp_max_retries
 
