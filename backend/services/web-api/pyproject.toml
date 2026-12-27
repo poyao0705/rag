@@ -9,7 +9,7 @@ dependencies = [
   "httpx>=0.29.0",
   "logfire>=6.2.0",
   "openai>=3.68.0",
-  "pydantic-ai>=2.78.0",
+  "pydantic-ai-slim[logfire,mcp,openai,ui]>=2.78.0",
   "rag-core[db]",
 ]
 
