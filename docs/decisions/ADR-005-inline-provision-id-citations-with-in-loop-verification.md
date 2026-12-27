@@ -15,19 +15,19 @@ How should citations be represented across the MCP/API/UI boundary and verified 
 
 ## Decision Outcome
 
-Chosen option: **"Inline `[cite:<provision_id>]` markers + `ToolReturnPart` history inspection + `@agent.output_validator` (`ModelRetry`)"**, because it makes citation verification deterministic and near-zero cost inside the agent loop, works across multi-turn conversations, and streams UI-ready citation metadata without letting the LLM fabricate URLs or titles.
+Chosen option: **"Inline `[cite:<provision_id>]` markers + `ToolReturnPart` history inspection + `@agent.output_validator` (`ModelRetry`)"**, because it makes citation verification deterministic and near-zero cost inside the agent loop, works across multi-turn conversations, and lets the UI resolve canonical provisions on demand without letting the LLM fabricate URLs or titles.
 
 ### Rationale
 
 - **Provision-level identity (`provision_id`, not `chunk_id`):** Legal citations identify a provision and its `document_version`, not an internal chunk index. Keying citations by `provision_id` lets `search_ai_act` and `get_provision` share one `Citation` contract and deduplicate multiple chunks from the same article automatically.
 - **Deterministic in-loop self-correction (Agentic RAG):** Validating `[cite:<id>]` markers against retrieved IDs (combining current-turn tool results and prior-turn `ToolReturnPart` history) catches hallucinated or malformed citations immediately and uses `ModelRetry` to let the model self-correct within bounded usage limits.
-- **UI-ready mapping without URL hallucination:** `VercelAIAdapter` streams ground-truth `Citation` payloads alongside text deltas. The frontend maps `provision_id -> Citation` in O(1) to render clickable citation pills (and strips any unretrieved ID).
+- **Canonical on-demand lookup without URL or text hallucination:** The LLM only emits integer `[cite:<provision_id>]` markers rather than URLs or titles. The frontend renders `[cite:<id>]` inline via `<cite-ref>` and fetches canonical provision metadata and full legal text on demand from `GET /api/provisions/{provision_id}` (ADR-010), rather than streaming duplicated `Citation` payloads alongside text deltas.
 
 ### Consequences
 
 - Good, because citation grounding checks run deterministically at zero extra LLM cost and prevent fabricated URLs, titles, or unretrieved article IDs.
 - Good, because multi-turn follow-up questions citing provisions from earlier turns pass verification automatically via conversation history.
-- Bad, because raw text streaming flushes tokens before `@agent.output_validator` runs; if a `ModelRetry` occurs on a streamed turn, a correction pass follows and the frontend must ignore any `[cite:<id>]` absent from streamed tool outputs.
+- Bad, because raw text streaming flushes tokens before `@agent.output_validator` runs; if a `ModelRetry` occurs on a streamed turn, a correction pass follows and the frontend must discard text prior to `data-model-response-rejected` (and any unretrieved `[cite:<id>]` clicked mid-stream resolves via `GET /api/provisions/{provision_id}` rather than client-side stream gating).
 - Bad, because ID checking proves a cited provision was retrieved, not that its text semantically entails the claim (faithfulness still belongs in offline evaluation).
 
 ### Revisit Triggers
