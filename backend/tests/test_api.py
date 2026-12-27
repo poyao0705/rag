@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -8,9 +9,18 @@ import pytest
 from fastmcp import FastMCP
 from mcp.client.caching import CacheConfig
 from mcp.shared.exceptions import MCPError
+from pydantic_ai import ModelMessage
+from pydantic_ai.exceptions import ModelAPIError
+from pydantic_ai.models.function import (
+    AgentInfo,
+    DeltaToolCall,
+    DeltaToolCalls,
+    FunctionModel,
+)
 from pydantic_ai.models.test import TestModel
 from sqlalchemy.exc import OperationalError
 
+from mcp_server.server import UpstreamErrorMiddleware
 from rag_core.config import Settings
 from rag_core.documents.models import Act, Provision
 from rag_core.documents.retrieval.contracts import RetrievedChunk
@@ -277,6 +287,77 @@ def test_chats_endpoint_streams_verified_response() -> None:
             if event.get("type") == "text-delta":
                 deltas.append(event["delta"])
         assert "".join(deltas) == "Prohibited [cite:42]."
+
+    asyncio.run(_run())
+
+
+def test_chats_endpoint_emits_sse_error_without_retrying_upstream_api_error() -> None:
+    payload = {
+        "trigger": "submit-message",
+        "id": "chat-err",
+        "messages": [
+            {
+                "id": "m1",
+                "role": "user",
+                "parts": [{"type": "text", "text": "Classify a CV screener"}],
+            }
+        ],
+    }
+    mcp = FastMCP("test-api-upstream-error", middleware=[UpstreamErrorMiddleware()])
+
+    tool_calls = 0
+
+    @mcp.tool
+    def classify_ai_risk(use_case: str) -> dict[str, object]:
+        nonlocal tool_calls
+        tool_calls += 1
+        raise ModelAPIError("gpt-6-luna", "upstream decision timeout")
+
+    model_calls = 0
+
+    async def scripted_stream(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        nonlocal model_calls
+        model_calls += 1
+        if model_calls == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="classify_ai_risk",
+                    json_args='{"use_case": "CV screener"}',
+                )
+            }
+            return
+        yield "Should never retry"
+
+    async def _run() -> None:
+        toolset = create_mcp_toolset(mcp)
+        async with toolset:
+            app.dependency_overrides[get_agent_model] = lambda: FunctionModel(
+                stream_function=scripted_stream
+            )
+            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+            try:
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as client:
+                    response = await client.post("/api/chats", json=payload)
+            finally:
+                app.dependency_overrides.pop(get_agent_model, None)
+                app.dependency_overrides.pop(get_mcp_toolset, None)
+
+        assert response.status_code == 200
+        events = [
+            json.loads(line.removeprefix("data: "))
+            for line in response.text.splitlines()
+            if line.startswith("data: ") and line != "data: [DONE]"
+        ]
+        error_events = [event for event in events if event.get("type") == "error"]
+        assert len(error_events) == 1
+        assert "upstream decision timeout" in error_events[0]["errorText"]
+        assert model_calls == 1
+        assert tool_calls == 1
 
     asyncio.run(_run())
 

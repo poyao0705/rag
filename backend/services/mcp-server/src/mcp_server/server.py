@@ -6,9 +6,13 @@ from typing import Annotated, Self
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
-from fastmcp.tools import Tool
-from openai import AsyncOpenAI
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import Tool, ToolResult
+from mcp import types as mcp_types
+from mcp.shared.exceptions import MCPError
+from openai import APIError, AsyncOpenAI
 from pydantic import Field, StringConstraints
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.openai_decisions import OpenAIDecisionsModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from sqlalchemy import select
@@ -46,8 +50,26 @@ from rag_core.embeddings import OpenAIQueryEmbedder, create_openai_client
 from rag_core.logging import setup_logging
 
 DEFAULT_SEARCH_TOP_K = 10
+UPSTREAM_API_ERRORS: tuple[type[Exception], ...] = (ModelAPIError, APIError)
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+class UpstreamErrorMiddleware(Middleware):
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mcp_types.CallToolRequestParams],
+        call_next: CallNext[mcp_types.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        try:
+            return await call_next(context)
+        except ToolError as exc:
+            if isinstance(exc.__cause__, UPSTREAM_API_ERRORS):
+                raise MCPError(
+                    code=mcp_types.INTERNAL_ERROR,
+                    message=str(exc),
+                ) from exc.__cause__
+            raise
 
 
 @dataclass(frozen=True)
@@ -255,6 +277,7 @@ mcp = FastMCP(
     "eu-ai-act",
     lifespan=server_lifespan,
     cache_ttl=settings.mcp_tools_cache_ttl,
+    middleware=[UpstreamErrorMiddleware()],
 )
 
 

@@ -5,6 +5,7 @@ import structlog
 from fastmcp import FastMCP
 from fastmcp.client import Client as FastMCPClient
 from fastmcp.client.transports import ClientTransport
+from fastmcp.exceptions import ToolError
 from mcp.client.caching import CacheConfig
 from openai import AsyncOpenAI
 from pydantic import ValidationError
@@ -95,6 +96,8 @@ async def process_mcp_tool_call(
             latency_ms=latency_ms,
             error=summary,
         )
+        if isinstance(exc, ToolError):
+            raise ModelRetry(str(exc)) from exc
         raise
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -129,7 +132,7 @@ def create_mcp_toolset(
     return MCPToolset(
         client,
         process_tool_call=process_mcp_tool_call,
-        tool_error_behavior="retry",
+        tool_error_behavior="error",
         max_retries=settings.mcp_max_retries,
         cache_tools=False,
     )

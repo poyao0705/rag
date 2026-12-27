@@ -3,10 +3,14 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx2
+import openai
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
+from mcp import types as mcp_types
+from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.decision import (
@@ -27,6 +31,7 @@ from mcp_server.risk import (
 )
 from mcp_server.server import (
     ServerState,
+    UpstreamErrorMiddleware,
     build_get_provision_tool,
     build_search_tool,
     classify_ai_risk,
@@ -35,6 +40,7 @@ from mcp_server.server import (
 from rag_core.config import settings
 from rag_core.documents.models import Act, Provision
 from rag_core.documents.retrieval.contracts import (
+    QueryEmbedder,
     RetrievalFilters,
     RetrievalRequest,
     build_filter_conditions,
@@ -58,13 +64,14 @@ def _make_state(
     catalog: CorpusCatalog,
     *,
     sessionmaker: Any = None,
+    embedder: QueryEmbedder | None = None,
     decision_model: DecisionClient | None = None,
     risk_store: RiskReferenceStore | None = None,
 ) -> ServerState:
     return ServerState(
         catalog=catalog,
         sessionmaker=sessionmaker or _fake_sessionmaker([]),
-        embedder=_NoopEmbedder(),
+        embedder=embedder or _NoopEmbedder(),
         decision_model=decision_model or _NoopDecisionClient(),
         risk_store=risk_store or RiskReferenceStore(),
     )
@@ -716,13 +723,80 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors()
             )
         }
 
-    error_server = FastMCP("test-eu-ai-act-errors", lifespan=error_lifespan)
+    error_server = FastMCP(
+        "test-eu-ai-act-errors",
+        lifespan=error_lifespan,
+        middleware=[UpstreamErrorMiddleware()],
+    )
 
     async def _run_error() -> None:
         async with Client(error_server) as client:
-            with pytest.raises(ToolError, match="upstream decision timeout"):
+            with pytest.raises(MCPError, match="upstream decision timeout") as exc_info:
                 await client.call_tool(
                     "classify_ai_risk", {"use_case": "Customer chatbot"}
                 )
+            assert exc_info.value.code == mcp_types.INTERNAL_ERROR
 
     asyncio.run(_run_error())
+    assert any(
+        isinstance(mw, UpstreamErrorMiddleware) for mw in server_module.mcp.middleware
+    )
+
+
+@pytest.mark.parametrize(
+    ("upstream_exc", "match"),
+    [
+        (
+            openai.RateLimitError(
+                "rate limited",
+                response=httpx2.Response(
+                    429,
+                    request=httpx2.Request(
+                        "POST", "https://api.openai.com/v1/embeddings"
+                    ),
+                ),
+                body=None,
+            ),
+            "rate limited",
+        ),
+        (
+            openai.APITimeoutError(
+                request=httpx2.Request("POST", "https://api.openai.com/v1/embeddings")
+            ),
+            "Request timed out",
+        ),
+    ],
+)
+def test_mcp_search_ai_act_surfaces_openai_api_errors_as_mcp_error(
+    upstream_exc: openai.APIError, match: str
+) -> None:
+    catalog = CorpusCatalog(versions=("consolidated",), chapters=())
+
+    class _FailingEmbedder:
+        async def embed_query(self, query: str) -> list[float]:
+            raise upstream_exc
+
+    @asynccontextmanager
+    async def error_lifespan(server: FastMCP) -> AsyncGenerator[dict[str, ServerState]]:
+        server.add_tool(build_search_tool(catalog))
+        yield {
+            "state": _make_state(
+                catalog,
+                sessionmaker=_fake_sessionmaker([]),
+                embedder=_FailingEmbedder(),
+            )
+        }
+
+    error_server = FastMCP(
+        "test-eu-ai-act-embed-errors",
+        lifespan=error_lifespan,
+        middleware=[UpstreamErrorMiddleware()],
+    )
+
+    async def _run() -> None:
+        async with Client(error_server) as client:
+            with pytest.raises(MCPError, match=match) as exc_info:
+                await client.call_tool("search_ai_act", {"query": "biometric"})
+            assert exc_info.value.code == mcp_types.INTERNAL_ERROR
+
+    asyncio.run(_run())

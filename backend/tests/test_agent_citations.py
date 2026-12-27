@@ -1,10 +1,18 @@
 import asyncio
 
+import httpx2
+import openai
 import pytest
 import structlog.testing
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from mcp.shared.exceptions import MCPError
 from pydantic_ai import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelHTTPError,
+    ModelRateLimitError,
+)
 from pydantic_ai.messages import (
     ModelRequest,
     ToolReturnPart,
@@ -13,6 +21,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
+from mcp_server.server import UpstreamErrorMiddleware
 from rag_core.config import settings
 from rag_core.documents.retrieval.contracts import RetrievedChunk
 from rag_core.documents.schemas import Citation, ProvisionDocument
@@ -203,6 +212,63 @@ def test_mcp_tool_error_is_traced() -> None:
     tool_logs = [entry for entry in logs if entry.get("event") == "mcp_tool_call"]
     assert len(tool_logs) == 1
     assert tool_logs[0]["tool"] == "get_provision"
+    assert tool_logs[0]["status"] == "error"
+
+
+@pytest.mark.parametrize(
+    "upstream_exc",
+    [
+        ModelAPIError("gpt-6-luna", "upstream decision timeout"),
+        ModelHTTPError.for_category(
+            ModelRateLimitError, status_code=429, model_name="gpt-6-luna"
+        ),
+        openai.RateLimitError(
+            "rate limited",
+            response=httpx2.Response(
+                429,
+                request=httpx2.Request("POST", "https://api.openai.com/v1/embeddings"),
+            ),
+            body=None,
+        ),
+        openai.APITimeoutError(
+            request=httpx2.Request("POST", "https://api.openai.com/v1/embeddings")
+        ),
+    ],
+)
+def test_upstream_api_errors_abort_without_model_retry(
+    upstream_exc: Exception,
+) -> None:
+    mcp = FastMCP("test-upstream-error", middleware=[UpstreamErrorMiddleware()])
+
+    @mcp.tool
+    def classify_ai_risk(use_case: str) -> dict[str, object]:
+        raise upstream_exc
+
+    calls = 0
+
+    def scripted_model(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("classify_ai_risk", {"use_case": "chatbot"})]
+            )
+        return ModelResponse(parts=[TextPart("Should never retry")])
+
+    async def run() -> list[dict[str, object]]:
+        toolset = create_mcp_toolset(mcp)
+        with structlog.testing.capture_logs() as logs:
+            async with toolset:
+                with agent.override(model=FunctionModel(scripted_model)):
+                    with pytest.raises(MCPError):
+                        await agent.run("Classify a chatbot", toolsets=[toolset])
+        return [dict(entry) for entry in logs]
+
+    logs = asyncio.run(run())
+    assert calls == 1
+    tool_logs = [entry for entry in logs if entry.get("event") == "mcp_tool_call"]
+    assert len(tool_logs) == 1
+    assert tool_logs[0]["tool"] == "classify_ai_risk"
     assert tool_logs[0]["status"] == "error"
 
 
