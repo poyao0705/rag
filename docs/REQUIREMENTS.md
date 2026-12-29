@@ -5,10 +5,12 @@
 Build an end-to-end Retrieval-Augmented Generation (RAG) and agentic system over the EU AI Act. The system must answer regulatory questions with verifiable citations, refuse unsupported queries, expose domain tools through a custom Model Context Protocol (MCP) server, and prove its retrieval and generation quality through a repeatable evaluation suite.
 
 ### Implementation Modes
+
 - **Full Spec (10 to 12 hours):** Complete Parts A through E, including all mandatory MCP tools, at least two optional MCP tools, multi-turn agent orchestration, and the evaluation report.
 - **Timed FDE Core (5 hours):** Complete Parts A, B, and E in full. Scope Parts C and D down to two MCP tools (hybrid or semantic search plus exact article lookup) with structured latency logging and explicit failure handling.
 
 ### Engineering & Defence Expectations
+
 AI coding tools and open-source frameworks are permitted. Every architectural choice, default parameter, prompt template, and retrieval trade-off must be documented and defendable during a live technical review.
 
 ---
@@ -58,7 +60,8 @@ Build a local MCP server exposing tools with strictly typed input schemas and st
 - [x] **Execution tracing:** Log every tool invocation with its tool name, input arguments, structured output summary, status, and latency in milliseconds. Ensure secrets and sensitive data are not written to traces.
 
 ### Part E: Interface and Evaluation
-- [ ] **User interface:** Provide a CLI or lightweight web UI to run interactive queries and inspect citations and tool traces.
+
+- [x] **User interface:** Provide a CLI or lightweight web UI to run interactive queries and inspect citations and tool traces.
 - [ ] **Golden evaluation dataset:** Create a version-controlled dataset containing:
   - At least 15 answerable regulatory questions paired with expected source articles, recitals, or annexes.
   - At least 3 out-of-scope or unanswerable questions designed to test refusal behaviour.
