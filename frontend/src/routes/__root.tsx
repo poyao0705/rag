@@ -6,8 +6,6 @@ import {
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { TanStackDevtools } from "@tanstack/react-devtools";
-import Footer from "../components/Footer";
-import Header from "../components/Header";
 
 import TanStackQueryDevtools from "../integrations/tanstack-query/devtools";
 
@@ -61,11 +59,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body className="font-sans [overflow-wrap:anywhere] antialiased selection:bg-[rgba(79,184,178,0.24)]">
         <ThemerProvider>
-          <div className="grid min-h-dvh grid-rows-[auto_1fr_auto]">
-            <Header />
-            <div className="flex min-w-0 flex-col">{children}</div>
-            <Footer />
-          </div>
+          {children}
           <TanStackDevtools
             config={{
               position: "bottom-right",

@@ -32,7 +32,7 @@ import {
 } from "#/components/ui/message-scroller";
 import { getMessageText, injectCitationTags } from "#/lib/citations";
 
-export const Route = createFileRoute("/chat")({
+export const Route = createFileRoute("/_app/chat")({
   component: Chat,
 });
 
@@ -138,10 +138,10 @@ function Chat() {
   const showPendingIndicator = status === "submitted" && messages.at(-1)?.role !== "assistant";
 
   return (
-    <main className="mx-auto flex h-[calc(100dvh-10rem)] min-h-[28rem] w-full max-w-3xl flex-col px-4 pt-6">
+    <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col px-4 py-4 sm:py-6">
       <SelectProvisionContext value={setSelectedProvisionId}>
         <MessageScrollerProvider autoScroll>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 rounded-2xl border border-border bg-card/85 shadow-sm backdrop-blur">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden rounded-2xl border border-border bg-card/85 shadow-sm backdrop-blur">
             <div className="flex items-center justify-between gap-4 border-b border-border px-6 py-4">
               <div className="flex flex-col gap-0.5">
                 <h1 className="m-0 text-base font-semibold tracking-tight text-foreground">
@@ -167,7 +167,7 @@ function Chat() {
 
             <div className="min-h-0 flex-1">
               {messages.length === 0 ? (
-                <Empty className="h-full">
+                <Empty className="h-full overflow-y-auto">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
                       <MessageCircleDashedIcon aria-hidden="true" />
