@@ -42,7 +42,7 @@ Build a local MCP server exposing tools with strictly typed input schemas and st
 
 - [x] **`search_ai_act`:** Semantic or hybrid search across the EU AI Act with optional metadata filters, returning ranked passages, scores, and citation metadata.
 - [x] **`get_provision`:** Exact lookup of a specific article, recital, or annex (optionally filtered by document version).
-- [ ] **`classify_ai_risk`:** Assess an AI use case description against the EU AI Act risk tiers (prohibited, high-risk, limited risk, minimal risk), returning the category, supporting citations, and a confidence level.
+- [x] **`classify_ai_risk`:** Assess an AI use case description against the EU AI Act risk tiers (prohibited, high-risk, limited risk, minimal risk), returning the category, supporting citations, and a confidence level.
 
 #### Additional Tools (implement at least 2 for Full Spec)
 
