@@ -1,4 +1,3 @@
-import asyncio
 import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
@@ -11,6 +10,7 @@ from mcp.client.caching import CacheConfig
 from mcp.shared.exceptions import MCPError
 from pydantic_ai import ModelMessage
 from pydantic_ai.exceptions import ModelAPIError
+from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.models.function import (
     AgentInfo,
     DeltaToolCall,
@@ -85,31 +85,41 @@ def _build_fake_mcp() -> FastMCP:
     return mcp
 
 
-def test_health_returns_200_with_live_mcp_tool_count() -> None:
-    async def _run() -> None:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        async with toolset:
-            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
-            app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
-            try:
-                transport = httpx.ASGITransport(app=app)
-                async with httpx.AsyncClient(
-                    transport=transport, base_url="http://test"
-                ) as client:
-                    response = await client.get("/health")
-            finally:
-                app.dependency_overrides.pop(get_mcp_toolset, None)
-                app.dependency_overrides.pop(get_db_session, None)
+@pytest.fixture
+async def api_client() -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            yield client
+    finally:
+        app.dependency_overrides.clear()
 
-        assert response.status_code == 200
-        assert response.json() == {
-            "status": "ok",
-            "mcp_ok": True,
-            "db_ok": True,
-            "mcp_tools": 2,
-        }
 
-    asyncio.run(_run())
+@pytest.fixture
+async def fake_mcp_toolset() -> AsyncIterator[MCPToolset[object]]:
+    toolset = create_mcp_toolset(_build_fake_mcp())
+    async with toolset:
+        yield toolset
+
+
+async def test_health_returns_200_with_live_mcp_tool_count(
+    api_client: httpx.AsyncClient,
+    fake_mcp_toolset: MCPToolset[object],
+) -> None:
+    app.dependency_overrides[get_mcp_toolset] = lambda: fake_mcp_toolset
+    app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
+
+    response = await api_client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "mcp_ok": True,
+        "db_ok": True,
+        "mcp_tools": 2,
+    }
 
 
 @pytest.mark.parametrize(
@@ -119,66 +129,51 @@ def test_health_returns_200_with_live_mcp_tool_count() -> None:
         RuntimeError("Client failed to connect"),
     ],
 )
-def test_health_returns_503_when_mcp_probe_fails(exc: Exception) -> None:
+async def test_health_returns_503_when_mcp_probe_fails(
+    api_client: httpx.AsyncClient,
+    exc: Exception,
+) -> None:
     class FailingClient:
         async def list_tools(self, *, cache_mode: str = "use") -> list[Any]:
             assert cache_mode == "bypass"
             raise exc
 
     fake_toolset = SimpleNamespace(client=FailingClient())
+    app.dependency_overrides[get_mcp_toolset] = lambda: fake_toolset
+    app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
 
-    async def _run() -> None:
-        app.dependency_overrides[get_mcp_toolset] = lambda: fake_toolset
-        app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
-        try:
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as client:
-                response = await client.get("/health")
-        finally:
-            app.dependency_overrides.pop(get_mcp_toolset, None)
-            app.dependency_overrides.pop(get_db_session, None)
+    response = await api_client.get("/health")
 
-        assert response.status_code == 503
-        assert response.json() == {
-            "status": "error",
-            "mcp_ok": False,
-            "db_ok": True,
-        }
-
-    asyncio.run(_run())
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "error",
+        "mcp_ok": False,
+        "db_ok": True,
+    }
 
 
-def test_health_returns_503_when_db_probe_fails() -> None:
-    async def _run() -> None:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        async with toolset:
-            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
-            app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
-                scalar_error=OperationalError("SELECT 1", {}, Exception("db down"))
-            )
-            try:
-                transport = httpx.ASGITransport(app=app)
-                async with httpx.AsyncClient(
-                    transport=transport, base_url="http://test"
-                ) as client:
-                    response = await client.get("/health")
-            finally:
-                app.dependency_overrides.pop(get_mcp_toolset, None)
-                app.dependency_overrides.pop(get_db_session, None)
+async def test_health_returns_503_when_db_probe_fails(
+    api_client: httpx.AsyncClient,
+    fake_mcp_toolset: MCPToolset[object],
+) -> None:
+    app.dependency_overrides[get_mcp_toolset] = lambda: fake_mcp_toolset
+    app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
+        scalar_error=OperationalError("SELECT 1", {}, Exception("db down"))
+    )
 
-        assert response.status_code == 503
-        assert response.json() == {
-            "status": "error",
-            "mcp_ok": True,
-            "db_ok": False,
-        }
+    response = await api_client.get("/health")
 
-    asyncio.run(_run())
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "error",
+        "mcp_ok": True,
+        "db_ok": False,
+    }
 
 
-def test_get_provision_by_id_returns_document_404_and_422() -> None:
+async def test_get_provision_by_id_returns_document_404_and_422(
+    api_client: httpx.AsyncClient,
+) -> None:
     act = Act(
         id=1,
         version="consolidated",
@@ -200,50 +195,41 @@ def test_get_provision_by_id_returns_document_404_and_422() -> None:
         content="Full unchunked statutory text of Article 6.",
     )
 
-    async def _run() -> None:
-        app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
-            first_row=(provision, act)
-        )
-        try:
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as client:
-                ok_response = await client.get("/api/provisions/313")
-                bad_id_response = await client.get("/api/provisions/0")
-                overflow_id_response = await client.get("/api/provisions/2147483648")
+    app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
+        first_row=(provision, act)
+    )
+    ok_response = await api_client.get("/api/provisions/313")
+    bad_id_response = await api_client.get("/api/provisions/0")
+    overflow_id_response = await api_client.get("/api/provisions/2147483648")
 
-                app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(
-                    first_row=None
-                )
-                missing_response = await client.get("/api/provisions/999999")
-        finally:
-            app.dependency_overrides.pop(get_db_session, None)
+    app.dependency_overrides[get_db_session] = lambda: _FakeDbSession(first_row=None)
+    missing_response = await api_client.get("/api/provisions/999999")
 
-        assert ok_response.status_code == 200
-        body = ok_response.json()
-        assert body["eli_id"] == "art_6"
-        assert body["content"] == "Full unchunked statutory text of Article 6."
-        assert body["chapter_title"] == "HIGH-RISK AI SYSTEMS"
-        assert body["citation"] == {
-            "provision_id": 313,
-            "document_version": "consolidated",
-            "section_type": "article",
-            "article_number": "6",
-            "annex_number": None,
-            "recital_number": None,
-            "chapter_number": "III",
-            "title": "Classification rules for high-risk AI systems",
-            "src_url": "https://eur-lex.europa.eu/ai-act",
-        }
-        assert bad_id_response.status_code == 422
-        assert overflow_id_response.status_code == 422
-        assert missing_response.status_code == 404
-
-    asyncio.run(_run())
+    assert ok_response.status_code == 200
+    body = ok_response.json()
+    assert body["eli_id"] == "art_6"
+    assert body["content"] == "Full unchunked statutory text of Article 6."
+    assert body["chapter_title"] == "HIGH-RISK AI SYSTEMS"
+    assert body["citation"] == {
+        "provision_id": 313,
+        "document_version": "consolidated",
+        "section_type": "article",
+        "article_number": "6",
+        "annex_number": None,
+        "recital_number": None,
+        "chapter_number": "III",
+        "title": "Classification rules for high-risk AI systems",
+        "src_url": "https://eur-lex.europa.eu/ai-act",
+    }
+    assert bad_id_response.status_code == 422
+    assert overflow_id_response.status_code == 422
+    assert missing_response.status_code == 404
 
 
-def test_chats_endpoint_streams_verified_response() -> None:
+async def test_chats_endpoint_streams_verified_response(
+    api_client: httpx.AsyncClient,
+    fake_mcp_toolset: MCPToolset[object],
+) -> None:
     payload = {
         "trigger": "submit-message",
         "id": "chat-1",
@@ -256,42 +242,32 @@ def test_chats_endpoint_streams_verified_response() -> None:
         ],
     }
 
-    async def _run() -> None:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        async with toolset:
-            app.dependency_overrides[get_agent_model] = lambda: TestModel(
-                call_tools=["search_ai_act"],
-                custom_output_text="Prohibited [cite:42].",
-            )
-            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
-            try:
-                transport = httpx.ASGITransport(app=app)
-                async with httpx.AsyncClient(
-                    transport=transport, base_url="http://test"
-                ) as client:
-                    response = await client.post("/api/chats", json=payload)
-            finally:
-                app.dependency_overrides.pop(get_agent_model, None)
-                app.dependency_overrides.pop(get_mcp_toolset, None)
+    app.dependency_overrides[get_agent_model] = lambda: TestModel(
+        call_tools=["search_ai_act"],
+        custom_output_text="Prohibited [cite:42].",
+    )
+    app.dependency_overrides[get_mcp_toolset] = lambda: fake_mcp_toolset
 
-        assert response.status_code == 200
-        assert "text/event-stream" in response.headers["content-type"]
-        deltas: list[str] = []
-        for line in response.text.splitlines():
-            if not line.startswith("data: "):
-                continue
-            raw_event = line.removeprefix("data: ")
-            if raw_event == "[DONE]":
-                continue
-            event = json.loads(raw_event)
-            if event.get("type") == "text-delta":
-                deltas.append(event["delta"])
-        assert "".join(deltas) == "Prohibited [cite:42]."
+    response = await api_client.post("/api/chats", json=payload)
 
-    asyncio.run(_run())
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    deltas: list[str] = []
+    for line in response.text.splitlines():
+        if not line.startswith("data: "):
+            continue
+        raw_event = line.removeprefix("data: ")
+        if raw_event == "[DONE]":
+            continue
+        event = json.loads(raw_event)
+        if event.get("type") == "text-delta":
+            deltas.append(event["delta"])
+    assert "".join(deltas) == "Prohibited [cite:42]."
 
 
-def test_chats_endpoint_emits_sse_error_without_retrying_upstream_api_error() -> None:
+async def test_chats_endpoint_emits_sse_error_without_retrying_upstream_api_error(
+    api_client: httpx.AsyncClient,
+) -> None:
     payload = {
         "trigger": "submit-message",
         "id": "chat-err",
@@ -330,36 +306,25 @@ def test_chats_endpoint_emits_sse_error_without_retrying_upstream_api_error() ->
             return
         yield "Should never retry"
 
-    async def _run() -> None:
-        toolset = create_mcp_toolset(mcp)
-        async with toolset:
-            app.dependency_overrides[get_agent_model] = lambda: FunctionModel(
-                stream_function=scripted_stream
-            )
-            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
-            try:
-                transport = httpx.ASGITransport(app=app)
-                async with httpx.AsyncClient(
-                    transport=transport, base_url="http://test"
-                ) as client:
-                    response = await client.post("/api/chats", json=payload)
-            finally:
-                app.dependency_overrides.pop(get_agent_model, None)
-                app.dependency_overrides.pop(get_mcp_toolset, None)
+    toolset = create_mcp_toolset(mcp)
+    async with toolset:
+        app.dependency_overrides[get_agent_model] = lambda: FunctionModel(
+            stream_function=scripted_stream
+        )
+        app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+        response = await api_client.post("/api/chats", json=payload)
 
-        assert response.status_code == 200
-        events = [
-            json.loads(line.removeprefix("data: "))
-            for line in response.text.splitlines()
-            if line.startswith("data: ") and line != "data: [DONE]"
-        ]
-        error_events = [event for event in events if event.get("type") == "error"]
-        assert len(error_events) == 1
-        assert "upstream decision timeout" in error_events[0]["errorText"]
-        assert model_calls == 1
-        assert tool_calls == 1
-
-    asyncio.run(_run())
+    assert response.status_code == 200
+    events = [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: ") and line != "data: [DONE]"
+    ]
+    error_events = [event for event in events if event.get("type") == "error"]
+    assert len(error_events) == 1
+    assert "upstream decision timeout" in error_events[0]["errorText"]
+    assert model_calls == 1
+    assert tool_calls == 1
 
 
 def test_default_otel_endpoint_targets_phoenix() -> None:
@@ -369,7 +334,7 @@ def test_default_otel_endpoint_targets_phoenix() -> None:
     )
 
 
-def test_mcp_toolset_refreshes_tool_description_after_cache_ttl() -> None:
+async def test_mcp_toolset_refreshes_tool_description_after_cache_ttl() -> None:
     now = 1000.0
     server = FastMCP("test-ttl-mcp", on_duplicate="replace", cache_ttl=60)
 
@@ -378,34 +343,32 @@ def test_mcp_toolset_refreshes_tool_description_after_cache_ttl() -> None:
         """Description v1"""
         return query
 
-    async def _run() -> None:
-        nonlocal now
-        toolset = create_mcp_toolset(
-            server,
-            cache=CacheConfig(clock=lambda: now),
-        )
-        assert toolset.cache_tools is False
-        async with toolset:
-            initial = await toolset.list_tools()
-            assert initial[0].description == "Description v1"
+    toolset = create_mcp_toolset(
+        server,
+        cache=CacheConfig(clock=lambda: now),
+    )
+    assert toolset.cache_tools is False
+    async with toolset:
+        initial = await toolset.list_tools()
+        assert initial[0].description == "Description v1"
 
-            @server.tool
-            def search_ai_act(query: str) -> str:
-                """Description v2"""
-                return query
+        @server.tool
+        def search_ai_act(query: str) -> str:
+            """Description v2"""
+            return query
 
-            now += 30.0
-            cached = await toolset.list_tools()
-            assert cached[0].description == "Description v1"
+        now += 30.0
+        cached = await toolset.list_tools()
+        assert cached[0].description == "Description v1"
 
-            now += 31.0
-            refreshed = await toolset.list_tools()
-            assert refreshed[0].description == "Description v2"
-
-    asyncio.run(_run())
+        now += 31.0
+        refreshed = await toolset.list_tools()
+        assert refreshed[0].description == "Description v2"
 
 
-def test_health_bypasses_mcp_tool_list_cache() -> None:
+async def test_health_bypasses_mcp_tool_list_cache(
+    api_client: httpx.AsyncClient,
+) -> None:
     now = 1000.0
     server = FastMCP("test-health-bypass-mcp", on_duplicate="replace", cache_ttl=60)
 
@@ -413,38 +376,27 @@ def test_health_bypasses_mcp_tool_list_cache() -> None:
     def search_ai_act(query: str) -> str:
         return query
 
-    async def _run() -> None:
-        toolset = create_mcp_toolset(
-            server,
-            cache=CacheConfig(clock=lambda: now),
-        )
-        async with toolset:
-            assert len(await toolset.list_tools()) == 1
+    toolset = create_mcp_toolset(
+        server,
+        cache=CacheConfig(clock=lambda: now),
+    )
+    async with toolset:
+        assert len(await toolset.list_tools()) == 1
 
-            @server.tool
-            def get_provision(number: str) -> str:
-                return number
+        @server.tool
+        def get_provision(number: str) -> str:
+            return number
 
-            assert len(await toolset.list_tools()) == 1
+        assert len(await toolset.list_tools()) == 1
 
-            app.dependency_overrides[get_mcp_toolset] = lambda: toolset
-            app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
-            try:
-                transport = httpx.ASGITransport(app=app)
-                async with httpx.AsyncClient(
-                    transport=transport, base_url="http://test"
-                ) as client:
-                    response = await client.get("/health")
-            finally:
-                app.dependency_overrides.pop(get_mcp_toolset, None)
-                app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides[get_mcp_toolset] = lambda: toolset
+        app.dependency_overrides[get_db_session] = lambda: _FakeDbSession()
+        response = await api_client.get("/health")
 
-        assert response.status_code == 200
-        assert response.json() == {
-            "status": "ok",
-            "mcp_ok": True,
-            "db_ok": True,
-            "mcp_tools": 2,
-        }
-
-    asyncio.run(_run())
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "mcp_ok": True,
+        "db_ok": True,
+        "mcp_tools": 2,
+    }

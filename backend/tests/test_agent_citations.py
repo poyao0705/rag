@@ -1,4 +1,4 @@
-import asyncio
+from collections.abc import AsyncIterator
 
 import httpx2
 import openai
@@ -13,6 +13,7 @@ from pydantic_ai.exceptions import (
     ModelHTTPError,
     ModelRateLimitError,
 )
+from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import (
     ModelRequest,
     ToolReturnPart,
@@ -89,22 +90,26 @@ def _build_fake_mcp() -> FastMCP:
     return mcp
 
 
-def test_mcp_toolset_logs_traces_and_validates_citations() -> None:
-    async def run() -> tuple[str, list[dict[str, object]]]:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        with structlog.testing.capture_logs() as logs:
-            async with toolset:
-                with agent.override(
-                    model=TestModel(
-                        call_tools=["search_ai_act", "get_provision"],
-                        custom_output_text="Prohibited under Article 5 [cite:42] and [cite:99].",
-                    )
-                ):
-                    result = await agent.run("What is prohibited?", toolsets=[toolset])
-        return result.output, [dict(entry) for entry in logs]
+@pytest.fixture
+async def fake_mcp_toolset() -> AsyncIterator[MCPToolset[object]]:
+    toolset = create_mcp_toolset(_build_fake_mcp())
+    async with toolset:
+        yield toolset
 
-    output, logs = asyncio.run(run())
-    assert output == "Prohibited under Article 5 [cite:42] and [cite:99]."
+
+async def test_mcp_toolset_logs_traces_and_validates_citations(
+    fake_mcp_toolset: MCPToolset[object],
+) -> None:
+    with structlog.testing.capture_logs() as logs:
+        with agent.override(
+            model=TestModel(
+                call_tools=["search_ai_act", "get_provision"],
+                custom_output_text="Prohibited under Article 5 [cite:42] and [cite:99].",
+            )
+        ):
+            result = await agent.run("What is prohibited?", toolsets=[fake_mcp_toolset])
+
+    assert result.output == "Prohibited under Article 5 [cite:42] and [cite:99]."
     tool_logs = [entry for entry in logs if entry.get("event") == "mcp_tool_call"]
     assert sorted(str(entry["tool"]) for entry in tool_logs) == [
         "get_provision",
@@ -116,7 +121,9 @@ def test_mcp_toolset_logs_traces_and_validates_citations() -> None:
     )
 
 
-def test_verify_citations_retries_on_unretrieved_id() -> None:
+async def test_verify_citations_retries_on_unretrieved_id(
+    fake_mcp_toolset: MCPToolset[object],
+) -> None:
     calls: list[list[ModelMessage]] = []
 
     def scripted_model(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -129,15 +136,10 @@ def test_verify_citations_retries_on_unretrieved_id() -> None:
             return ModelResponse(parts=[TextPart("Prohibited [cite:999].")])
         return ModelResponse(parts=[TextPart("Prohibited [cite:42].")])
 
-    async def run() -> str:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        async with toolset:
-            with agent.override(model=FunctionModel(scripted_model)):
-                result = await agent.run("What is prohibited?", toolsets=[toolset])
-        return result.output
+    with agent.override(model=FunctionModel(scripted_model)):
+        result = await agent.run("What is prohibited?", toolsets=[fake_mcp_toolset])
 
-    output = asyncio.run(run())
-    assert output == "Prohibited [cite:42]."
+    assert result.output == "Prohibited [cite:42]."
     assert len(calls) == 3
     last_request_text = " ".join(
         str(p.content) for p in calls[2][-1].parts if isinstance(p, UserPromptPart)
@@ -145,7 +147,7 @@ def test_verify_citations_retries_on_unretrieved_id() -> None:
     assert "999" in last_request_text
 
 
-def test_verify_citations_allows_prior_turn_tool_history() -> None:
+async def test_verify_citations_allows_prior_turn_tool_history() -> None:
     history: list[ModelMessage] = [
         ModelRequest(parts=[UserPromptPart(content="What is prohibited?")]),
         ModelResponse(
@@ -174,20 +176,20 @@ def test_verify_citations_allows_prior_turn_tool_history() -> None:
         ModelResponse(parts=[TextPart("Social scoring is prohibited [cite:42].")]),
     ]
 
-    async def run() -> str:
-        with agent.override(
-            model=TestModel(
-                call_tools=[],
-                custom_output_text="Summary: prohibited [cite:42].",
-            )
-        ):
-            result = await agent.run("Summarize that", message_history=history)
-        return result.output
+    with agent.override(
+        model=TestModel(
+            call_tools=[],
+            custom_output_text="Summary: prohibited [cite:42].",
+        )
+    ):
+        result = await agent.run("Summarize that", message_history=history)
 
-    assert asyncio.run(run()) == "Summary: prohibited [cite:42]."
+    assert result.output == "Summary: prohibited [cite:42]."
 
 
-def test_mcp_tool_error_is_traced() -> None:
+async def test_mcp_tool_error_is_traced(
+    fake_mcp_toolset: MCPToolset[object],
+) -> None:
     calls = 0
 
     def scripted_model(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -199,16 +201,11 @@ def test_mcp_tool_error_is_traced() -> None:
             )
         return ModelResponse(parts=[TextPart("Not found in the EU AI Act.")])
 
-    async def run() -> tuple[str, list[dict[str, object]]]:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        with structlog.testing.capture_logs() as logs:
-            async with toolset:
-                with agent.override(model=FunctionModel(scripted_model)):
-                    result = await agent.run("Show Article 999", toolsets=[toolset])
-        return result.output, [dict(entry) for entry in logs]
+    with structlog.testing.capture_logs() as logs:
+        with agent.override(model=FunctionModel(scripted_model)):
+            result = await agent.run("Show Article 999", toolsets=[fake_mcp_toolset])
 
-    output, logs = asyncio.run(run())
-    assert "Not found" in output
+    assert "Not found" in result.output
     tool_logs = [entry for entry in logs if entry.get("event") == "mcp_tool_call"]
     assert len(tool_logs) == 1
     assert tool_logs[0]["tool"] == "get_provision"
@@ -235,7 +232,7 @@ def test_mcp_tool_error_is_traced() -> None:
         ),
     ],
 )
-def test_upstream_api_errors_abort_without_model_retry(
+async def test_upstream_api_errors_abort_without_model_retry(
     upstream_exc: Exception,
 ) -> None:
     mcp = FastMCP("test-upstream-error", middleware=[UpstreamErrorMiddleware()])
@@ -255,16 +252,13 @@ def test_upstream_api_errors_abort_without_model_retry(
             )
         return ModelResponse(parts=[TextPart("Should never retry")])
 
-    async def run() -> list[dict[str, object]]:
-        toolset = create_mcp_toolset(mcp)
-        with structlog.testing.capture_logs() as logs:
-            async with toolset:
-                with agent.override(model=FunctionModel(scripted_model)):
-                    with pytest.raises(MCPError):
-                        await agent.run("Classify a chatbot", toolsets=[toolset])
-        return [dict(entry) for entry in logs]
+    toolset = create_mcp_toolset(mcp)
+    with structlog.testing.capture_logs() as logs:
+        async with toolset:
+            with agent.override(model=FunctionModel(scripted_model)):
+                with pytest.raises(MCPError):
+                    await agent.run("Classify a chatbot", toolsets=[toolset])
 
-    logs = asyncio.run(run())
     assert calls == 1
     tool_logs = [entry for entry in logs if entry.get("event") == "mcp_tool_call"]
     assert len(tool_logs) == 1
@@ -283,7 +277,10 @@ def test_upstream_api_errors_abort_without_model_retry(
         "Prohibited [cite:].",
     ],
 )
-def test_verify_citations_retries_on_malformed_cite_tags(bad_output: str) -> None:
+async def test_verify_citations_retries_on_malformed_cite_tags(
+    fake_mcp_toolset: MCPToolset[object],
+    bad_output: str,
+) -> None:
     calls: list[list[ModelMessage]] = []
 
     def scripted_model(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -296,28 +293,20 @@ def test_verify_citations_retries_on_malformed_cite_tags(bad_output: str) -> Non
             return ModelResponse(parts=[TextPart(bad_output)])
         return ModelResponse(parts=[TextPart("Prohibited [cite:42].")])
 
-    async def run() -> str:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        async with toolset:
-            with agent.override(model=FunctionModel(scripted_model)):
-                result = await agent.run("What is prohibited?", toolsets=[toolset])
-        return result.output
+    with agent.override(model=FunctionModel(scripted_model)):
+        result = await agent.run("What is prohibited?", toolsets=[fake_mcp_toolset])
 
-    assert asyncio.run(run()) == "Prohibited [cite:42]."
+    assert result.output == "Prohibited [cite:42]."
     assert len(calls) == 3
 
 
-def test_agent_model_configures_bounded_timeout_and_retries() -> None:
-    async def _run() -> None:
-        async with create_agent_openai_client() as openai_client:
-            configured_model = create_agent_model(openai_client)
-            assert configured_model.model_name == settings.agent_model
-            assert configured_model.client.timeout == settings.agent_openai_timeout
-            assert (
-                configured_model.client.max_retries == settings.agent_openai_max_retries
-            )
+async def test_agent_model_configures_bounded_timeout_and_retries() -> None:
+    async with create_agent_openai_client() as openai_client:
+        configured_model = create_agent_model(openai_client)
+        assert configured_model.model_name == settings.agent_model
+        assert configured_model.client.timeout == settings.agent_openai_timeout
+        assert configured_model.client.max_retries == settings.agent_openai_max_retries
 
-    asyncio.run(_run())
     assert DEFAULT_USAGE_LIMITS.request_limit == settings.agent_request_limit
     assert DEFAULT_USAGE_LIMITS.tool_calls_limit == settings.agent_tool_calls_limit
     assert DEFAULT_USAGE_LIMITS.input_tokens_limit == settings.agent_input_tokens_limit
@@ -326,31 +315,28 @@ def test_agent_model_configures_bounded_timeout_and_retries() -> None:
     assert toolset.max_retries == settings.mcp_max_retries
 
 
-def test_mcp_toolset_extracts_plural_citations_from_classify_ai_risk() -> None:
-    async def run() -> tuple[str, list[dict[str, object]]]:
-        toolset = create_mcp_toolset(_build_fake_mcp())
-        with structlog.testing.capture_logs() as logs:
-            async with toolset:
-                with agent.override(
-                    model=TestModel(
-                        call_tools=["classify_ai_risk"],
-                        custom_output_text="High-risk under Article 6 [cite:101] and [cite:102].",
-                    )
-                ):
-                    result = await agent.run(
-                        "Is an AI CV screener high-risk?", toolsets=[toolset]
-                    )
-        return result.output, [dict(entry) for entry in logs]
+async def test_mcp_toolset_extracts_plural_citations_from_classify_ai_risk(
+    fake_mcp_toolset: MCPToolset[object],
+) -> None:
+    with structlog.testing.capture_logs() as logs:
+        with agent.override(
+            model=TestModel(
+                call_tools=["classify_ai_risk"],
+                custom_output_text="High-risk under Article 6 [cite:101] and [cite:102].",
+            )
+        ):
+            result = await agent.run(
+                "Is an AI CV screener high-risk?", toolsets=[fake_mcp_toolset]
+            )
 
-    output, logs = asyncio.run(run())
-    assert output == "High-risk under Article 6 [cite:101] and [cite:102]."
+    assert result.output == "High-risk under Article 6 [cite:101] and [cite:102]."
     tool_logs = [entry for entry in logs if entry.get("event") == "mcp_tool_call"]
     assert len(tool_logs) == 1
     assert tool_logs[0]["tool"] == "classify_ai_risk"
     assert tool_logs[0]["status"] == "ok"
 
 
-def test_verify_citations_allows_prior_turn_classify_ai_risk_history() -> None:
+async def test_verify_citations_allows_prior_turn_classify_ai_risk_history() -> None:
     history: list[ModelMessage] = [
         ModelRequest(parts=[UserPromptPart(content="Is CV screening high-risk?")]),
         ModelResponse(
@@ -381,14 +367,12 @@ def test_verify_citations_allows_prior_turn_classify_ai_risk_history() -> None:
         ModelResponse(parts=[TextPart("High-risk [cite:101].")]),
     ]
 
-    async def run() -> str:
-        with agent.override(
-            model=TestModel(
-                call_tools=[],
-                custom_output_text="Still high-risk [cite:101] and [cite:102].",
-            )
-        ):
-            result = await agent.run("Recap the citations", message_history=history)
-        return result.output
+    with agent.override(
+        model=TestModel(
+            call_tools=[],
+            custom_output_text="Still high-risk [cite:101] and [cite:102].",
+        )
+    ):
+        result = await agent.run("Recap the citations", message_history=history)
 
-    assert asyncio.run(run()) == "Still high-risk [cite:101] and [cite:102]."
+    assert result.output == "Still high-risk [cite:101] and [cite:102]."

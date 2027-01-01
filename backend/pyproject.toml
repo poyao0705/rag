@@ -20,6 +20,7 @@ dev = [
   "pre-commit>=4.7.0",
   "pydantic-evals[pytest]>=2.82.0",
   "pytest>=9.2.0",
+  "pytest-asyncio>=1.5.0",
   "rag-core[db]",
   "ruff>=0.17.8",
   "tach>=0.35.3",
@@ -36,6 +37,8 @@ migrations = { workspace = true }
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-p pydantic_evals.pytest -m 'not eval'"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 target-version = "py315"

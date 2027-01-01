@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -144,7 +143,7 @@ def test_corpus_catalog_default_version_falls_back_when_consolidated_absent() ->
     assert catalog.default_version == "2025-01-01"
 
 
-def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
+async def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
     catalog = CorpusCatalog(
         versions=("consolidated", "original"),
         chapters=(("I", "GENERAL PROVISIONS"), ("III", "HIGH-RISK AI SYSTEMS")),
@@ -157,42 +156,39 @@ def test_mcp_client_lists_dynamic_schema_and_validates_filters() -> None:
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            tools = await client.list_tools()
-            assert [tool.name for tool in tools] == ["search_ai_act"]
-            schema = tools[0].input_schema
-            assert schema["properties"]["document_version"]["anyOf"][0]["enum"] == [
-                "consolidated",
-                "original",
-            ]
-            assert schema["properties"]["chapter_number"]["anyOf"][0]["enum"] == [
-                "I",
-                "III",
-            ]
+    async with Client(test_server) as client:
+        tools = await client.list_tools()
+        assert [tool.name for tool in tools] == ["search_ai_act"]
+        schema = tools[0].input_schema
+        assert schema["properties"]["document_version"]["anyOf"][0]["enum"] == [
+            "consolidated",
+            "original",
+        ]
+        assert schema["properties"]["chapter_number"]["anyOf"][0]["enum"] == [
+            "I",
+            "III",
+        ]
 
-            with pytest.raises(ToolError, match="Unknown document_version"):
-                await client.call_tool(
-                    "search_ai_act",
-                    {"query": "high risk", "document_version": "nonexistent"},
-                )
+        with pytest.raises(ToolError, match="Unknown document_version"):
+            await client.call_tool(
+                "search_ai_act",
+                {"query": "high risk", "document_version": "nonexistent"},
+            )
 
-            with pytest.raises(ToolError, match="Unknown chapter_number"):
-                await client.call_tool(
-                    "search_ai_act",
-                    {"query": "high risk", "chapter_number": "99"},
-                )
+        with pytest.raises(ToolError, match="Unknown chapter_number"):
+            await client.call_tool(
+                "search_ai_act",
+                {"query": "high risk", "chapter_number": "99"},
+            )
 
-            with pytest.raises(ToolError):
-                await client.call_tool("search_ai_act", {"query": "   "})
+        with pytest.raises(ToolError):
+            await client.call_tool("search_ai_act", {"query": "   "})
 
-            with pytest.raises(ToolError):
-                await client.call_tool("search_ai_act", {"query": ""})
-
-    asyncio.run(_run())
+        with pytest.raises(ToolError):
+            await client.call_tool("search_ai_act", {"query": ""})
 
 
-def test_mcp_search_routes_default_version_to_effective_corpus(
+async def test_mcp_search_routes_default_version_to_effective_corpus(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     catalog = CorpusCatalog(versions=("consolidated", "original"), chapters=())
@@ -216,19 +212,16 @@ def test_mcp_search_routes_default_version_to_effective_corpus(
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            await client.call_tool("search_ai_act", {"query": "deepfake"})
-            await client.call_tool(
-                "search_ai_act",
-                {"query": "deepfake", "document_version": "consolidated"},
-            )
-            await client.call_tool(
-                "search_ai_act",
-                {"query": "deepfake", "document_version": "original"},
-            )
-
-    asyncio.run(_run())
+    async with Client(test_server) as client:
+        await client.call_tool("search_ai_act", {"query": "deepfake"})
+        await client.call_tool(
+            "search_ai_act",
+            {"query": "deepfake", "document_version": "consolidated"},
+        )
+        await client.call_tool(
+            "search_ai_act",
+            {"query": "deepfake", "document_version": "original"},
+        )
 
     assert [req.filters for req in captured_requests] == [
         RetrievalFilters(
@@ -409,7 +402,7 @@ def _fake_sessionmaker(
     return lambda: _Session()
 
 
-def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
+async def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
     catalog = CorpusCatalog(versions=("consolidated", "original"), chapters=())
     act = Act(
         id=1,
@@ -465,64 +458,58 @@ def test_mcp_get_provision_returns_document_and_hints_other_versions() -> None:
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            result = await client.call_tool(
+    async with Client(test_server) as client:
+        result = await client.call_tool(
+            "get_provision",
+            {"section_type": "article", "number": "Article 50"},
+        )
+        data = result.structured_content
+        assert data is not None
+        assert data["eli_id"] == "art_50"
+        assert data["content"] == "Full unchunked text of Article 50."
+        assert data["citation"]["provision_id"] == 42
+        assert data["citation"]["document_version"] == "consolidated"
+
+        recital_result = await client.call_tool(
+            "get_provision",
+            {"section_type": "recital", "number": "7"},
+        )
+        recital_data = recital_result.structured_content
+        assert recital_data is not None
+        assert recital_data["eli_id"] == "rct_7"
+        assert recital_data["citation"]["document_version"] == "original"
+
+        with pytest.raises(ToolError, match="exists in: \\['original'\\]"):
+            await client.call_tool(
                 "get_provision",
-                {"section_type": "article", "number": "Article 50"},
+                {
+                    "section_type": "recital",
+                    "number": "7",
+                    "document_version": "consolidated",
+                },
             )
-            data = result.structured_content
-            assert data is not None
-            assert data["eli_id"] == "art_50"
-            assert data["content"] == "Full unchunked text of Article 50."
-            assert data["citation"]["provision_id"] == 42
-            assert data["citation"]["document_version"] == "consolidated"
 
-            recital_result = await client.call_tool(
+        with pytest.raises(ToolError, match="not found"):
+            await client.call_tool(
                 "get_provision",
-                {"section_type": "recital", "number": "7"},
+                {"section_type": "article", "number": "999"},
             )
-            recital_data = recital_result.structured_content
-            assert recital_data is not None
-            assert recital_data["eli_id"] == "rct_7"
-            assert recital_data["citation"]["document_version"] == "original"
 
-            with pytest.raises(ToolError, match="exists in: \\['original'\\]"):
-                await client.call_tool(
-                    "get_provision",
-                    {
-                        "section_type": "recital",
-                        "number": "7",
-                        "document_version": "consolidated",
-                    },
-                )
-
-            with pytest.raises(ToolError, match="not found"):
-                await client.call_tool(
-                    "get_provision",
-                    {"section_type": "article", "number": "999"},
-                )
-
-            with pytest.raises(ToolError, match="Invalid recital number"):
-                await client.call_tool(
-                    "get_provision",
-                    {"section_type": "recital", "number": "seven"},
-                )
-
-    asyncio.run(_run())
+        with pytest.raises(ToolError, match="Invalid recital number"):
+            await client.call_tool(
+                "get_provision",
+                {"section_type": "recital", "number": "seven"},
+            )
 
 
-def test_mcp_tools_reject_uninitialized_server_state() -> None:
+async def test_mcp_tools_reject_uninitialized_server_state() -> None:
     catalog = CorpusCatalog(versions=("consolidated",), chapters=())
     test_server = FastMCP("test-uninitialized")
     test_server.add_tool(build_search_tool(catalog))
 
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            with pytest.raises(ToolError, match="MCP server state is not initialized"):
-                await client.call_tool("search_ai_act", {"query": "article 5"})
-
-    asyncio.run(_run())
+    async with Client(test_server) as client:
+        with pytest.raises(ToolError, match="MCP server state is not initialized"):
+            await client.call_tool("search_ai_act", {"query": "article 5"})
 
 
 def test_parse_args_defaults_to_local_http_endpoint(
@@ -615,7 +602,9 @@ def _high_risk_response() -> DecisionResponse:
     )
 
 
-def test_mcp_classify_ai_risk_returns_classification_and_narrows_citations() -> None:
+async def test_mcp_classify_ai_risk_returns_classification_and_narrows_citations() -> (
+    None
+):
     catalog = CorpusCatalog(versions=("consolidated", "original"), chapters=())
     risk_store = _make_ready_risk_store()
     decision_model = _StaticDecisionClient(_high_risk_response())
@@ -631,24 +620,21 @@ def test_mcp_classify_ai_risk_returns_classification_and_narrows_citations() -> 
 
     test_server = FastMCP("test-eu-ai-act", lifespan=test_lifespan)
 
-    async def _run() -> None:
-        async with Client(test_server) as client:
-            result = await client.call_tool(
-                "classify_ai_risk",
-                {"use_case": "AI recruitment CV screening system."},
-            )
-            data = result.structured_content
-            assert data is not None
-            assert data["category"] == "high_risk"
-            assert data["confidence"] == pytest.approx(0.91)
-            assert data["tier_probabilities"]["high_risk"] == pytest.approx(0.91)
-            citations = data["citations"]
-            assert [c["provision_id"] for c in citations] == [101, 103]
-
-    asyncio.run(_run())
+    async with Client(test_server) as client:
+        result = await client.call_tool(
+            "classify_ai_risk",
+            {"use_case": "AI recruitment CV screening system."},
+        )
+        data = result.structured_content
+        assert data is not None
+        assert data["category"] == "high_risk"
+        assert data["confidence"] == pytest.approx(0.91)
+        assert data["tier_probabilities"]["high_risk"] == pytest.approx(0.91)
+        citations = data["citations"]
+        assert [c["provision_id"] for c in citations] == [101, 103]
 
 
-def test_mcp_classify_ai_risk_reports_missing_provisions() -> None:
+async def test_mcp_classify_ai_risk_reports_missing_provisions() -> None:
     decision_model = _StaticDecisionClient(_high_risk_response())
     ready_catalog = CorpusCatalog(versions=("consolidated",), chapters=())
 
@@ -666,18 +652,15 @@ def test_mcp_classify_ai_risk_reports_missing_provisions() -> None:
 
     missing_server = FastMCP("test-eu-ai-act-missing", lifespan=missing_lifespan)
 
-    async def _run_missing() -> None:
-        async with Client(missing_server) as client:
-            with pytest.raises(ToolError, match="art_5"):
-                await client.call_tool(
-                    "classify_ai_risk",
-                    {"use_case": "Customer chatbot"},
-                )
-
-    asyncio.run(_run_missing())
+    async with Client(missing_server) as client:
+        with pytest.raises(ToolError, match="art_5"):
+            await client.call_tool(
+                "classify_ai_risk",
+                {"use_case": "Customer chatbot"},
+            )
 
 
-def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors() -> (
+async def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors() -> (
     None
 ):
     catalog = CorpusCatalog(versions=("consolidated",), chapters=())
@@ -702,14 +685,12 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors()
 
     blank_server = FastMCP("test-eu-ai-act-blank", lifespan=blank_lifespan)
 
-    async def _run_blank() -> None:
-        async with Client(blank_server) as client:
-            with pytest.raises(ToolError):
-                await client.call_tool("classify_ai_risk", {"use_case": "   "})
-            with pytest.raises(ToolError):
-                await client.call_tool("classify_ai_risk", {"use_case": ""})
+    async with Client(blank_server) as client:
+        with pytest.raises(ToolError):
+            await client.call_tool("classify_ai_risk", {"use_case": "   "})
+        with pytest.raises(ToolError):
+            await client.call_tool("classify_ai_risk", {"use_case": ""})
 
-    asyncio.run(_run_blank())
     assert executed == []
 
     @asynccontextmanager
@@ -729,15 +710,11 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors()
         middleware=[UpstreamErrorMiddleware()],
     )
 
-    async def _run_error() -> None:
-        async with Client(error_server) as client:
-            with pytest.raises(MCPError, match="upstream decision timeout") as exc_info:
-                await client.call_tool(
-                    "classify_ai_risk", {"use_case": "Customer chatbot"}
-                )
-            assert exc_info.value.code == mcp_types.INTERNAL_ERROR
+    async with Client(error_server) as client:
+        with pytest.raises(MCPError, match="upstream decision timeout") as exc_info:
+            await client.call_tool("classify_ai_risk", {"use_case": "Customer chatbot"})
+        assert exc_info.value.code == mcp_types.INTERNAL_ERROR
 
-    asyncio.run(_run_error())
     assert any(
         isinstance(mw, UpstreamErrorMiddleware) for mw in server_module.mcp.middleware
     )
@@ -767,7 +744,7 @@ def test_mcp_classify_ai_risk_rejects_blank_use_case_and_surfaces_model_errors()
         ),
     ],
 )
-def test_mcp_search_ai_act_surfaces_openai_api_errors_as_mcp_error(
+async def test_mcp_search_ai_act_surfaces_openai_api_errors_as_mcp_error(
     upstream_exc: openai.APIError, match: str
 ) -> None:
     catalog = CorpusCatalog(versions=("consolidated",), chapters=())
@@ -793,10 +770,7 @@ def test_mcp_search_ai_act_surfaces_openai_api_errors_as_mcp_error(
         middleware=[UpstreamErrorMiddleware()],
     )
 
-    async def _run() -> None:
-        async with Client(error_server) as client:
-            with pytest.raises(MCPError, match=match) as exc_info:
-                await client.call_tool("search_ai_act", {"query": "biometric"})
-            assert exc_info.value.code == mcp_types.INTERNAL_ERROR
-
-    asyncio.run(_run())
+    async with Client(error_server) as client:
+        with pytest.raises(MCPError, match=match) as exc_info:
+            await client.call_tool("search_ai_act", {"query": "biometric"})
+        assert exc_info.value.code == mcp_types.INTERNAL_ERROR

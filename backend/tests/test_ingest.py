@@ -1,4 +1,3 @@
-import asyncio
 import copy
 import hashlib
 from types import SimpleNamespace
@@ -586,124 +585,114 @@ def _mock_http_client(
     return _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler))
 
 
-def test_fetch_source_html_success_and_error() -> None:
-    async def _run() -> None:
-        async with _mock_http_client({"32024R1689": "<html>ok</html>"}) as client:
-            text, url = await fetch_source_html(client, "32024R1689")
-            assert text == "<html>ok</html>"
-            assert url == f"{CELLAR_CELEX_BASE_URL}/32024R1689"
+async def test_fetch_source_html_success_and_error() -> None:
+    async with _mock_http_client({"32024R1689": "<html>ok</html>"}) as client:
+        text, url = await fetch_source_html(client, "32024R1689")
+        assert text == "<html>ok</html>"
+        assert url == f"{CELLAR_CELEX_BASE_URL}/32024R1689"
 
-        async with _mock_http_client({}, status=503) as bad_client:
-            with pytest.raises(httpx.HTTPStatusError):
-                await fetch_source_html(bad_client, "32024R1689")
-
-    asyncio.run(_run())
+    async with _mock_http_client({}, status=503) as bad_client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await fetch_source_html(bad_client, "32024R1689")
 
 
-def test_ingest_source_skips_when_content_hash_matches_and_is_idempotent() -> None:
+async def test_ingest_source_skips_when_content_hash_matches_and_is_idempotent() -> (
+    None
+):
     html = _make_html(num_art5_paragraphs=12)
     source = {"version": "original", "celex_id": "32024R1689"}
     db = InMemoryDB()
     fake_openai = FakeEmbeddingClient()
 
-    async def _run() -> None:
-        async with _mock_http_client({"32024R1689": html}) as http_client:
-            await ingest_source(
-                http_client,
-                cast(AsyncOpenAI, fake_openai),
-                db.sessionmaker(),
-                source,
-            )
-            assert db.commits == 1
-            assert len(db.acts) == 1
-            assert len(db.provisions) == 3
-            assert len(db.chunks) > 3
-            assert len(fake_openai.calls) >= 1
+    async with _mock_http_client({"32024R1689": html}) as http_client:
+        await ingest_source(
+            http_client,
+            cast(AsyncOpenAI, fake_openai),
+            db.sessionmaker(),
+            source,
+        )
+        assert db.commits == 1
+        assert len(db.acts) == 1
+        assert len(db.provisions) == 3
+        assert len(db.chunks) > 3
+        assert len(fake_openai.calls) >= 1
 
-            for row in db.chunks.values():
-                assert row["embedding"] == _deterministic_vector(row["content"])
+        for row in db.chunks.values():
+            assert row["embedding"] == _deterministic_vector(row["content"])
 
-            snap_after_run1 = db.snapshot()
-            embed_calls_after_run1 = len(fake_openai.calls)
+        snap_after_run1 = db.snapshot()
+        embed_calls_after_run1 = len(fake_openai.calls)
 
-            await ingest_source(
-                http_client,
-                cast(AsyncOpenAI, fake_openai),
-                db.sessionmaker(),
-                source,
-            )
-            assert db.commits == 1
-            assert len(fake_openai.calls) == embed_calls_after_run1
-            assert db.snapshot() == snap_after_run1
-
-    asyncio.run(_run())
+        await ingest_source(
+            http_client,
+            cast(AsyncOpenAI, fake_openai),
+            db.sessionmaker(),
+            source,
+        )
+        assert db.commits == 1
+        assert len(fake_openai.calls) == embed_calls_after_run1
+        assert db.snapshot() == snap_after_run1
 
 
-def test_ingest_source_reingests_on_hash_change_and_prunes_stale_chunks() -> None:
+async def test_ingest_source_reingests_on_hash_change_and_prunes_stale_chunks() -> None:
     html_v1 = _make_html(num_art5_paragraphs=18, extra_note="v1")
     html_v2 = _make_html(num_art5_paragraphs=2, extra_note="v2")
     source = {"version": "consolidated", "celex_id": "02024R1689-20260727"}
     db = InMemoryDB()
     fake_openai = FakeEmbeddingClient()
 
-    async def _run() -> None:
-        async with _mock_http_client({"02024R1689-20260727": html_v1}) as client_v1:
-            await ingest_source(
-                client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
-            )
-        act_id_v1 = db.acts["consolidated"]["id"]
-        art5_prov_id_v1 = db.provisions[(act_id_v1, "art_5")]["id"]
-        art5_chunks_v1 = [k for k in db.chunks if k[0] == art5_prov_id_v1]
-        assert len(art5_chunks_v1) > 1
+    async with _mock_http_client({"02024R1689-20260727": html_v1}) as client_v1:
+        await ingest_source(
+            client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+        )
+    act_id_v1 = db.acts["consolidated"]["id"]
+    art5_prov_id_v1 = db.provisions[(act_id_v1, "art_5")]["id"]
+    art5_chunks_v1 = [k for k in db.chunks if k[0] == art5_prov_id_v1]
+    assert len(art5_chunks_v1) > 1
 
-        async with _mock_http_client({"02024R1689-20260727": html_v2}) as client_v2:
-            await ingest_source(
-                client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
-            )
-        assert db.acts["consolidated"]["id"] == act_id_v1
-        assert db.provisions[(act_id_v1, "art_5")]["id"] == art5_prov_id_v1
-        art5_chunks_v2 = [k for k in db.chunks if k[0] == art5_prov_id_v1]
-        assert len(art5_chunks_v2) == 1
-        assert "v2" in db.chunks[(art5_prov_id_v1, 0)]["content"]
+    async with _mock_http_client({"02024R1689-20260727": html_v2}) as client_v2:
+        await ingest_source(
+            client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+        )
+    assert db.acts["consolidated"]["id"] == act_id_v1
+    assert db.provisions[(act_id_v1, "art_5")]["id"] == art5_prov_id_v1
+    art5_chunks_v2 = [k for k in db.chunks if k[0] == art5_prov_id_v1]
+    assert len(art5_chunks_v2) == 1
+    assert "v2" in db.chunks[(art5_prov_id_v1, 0)]["content"]
 
-        snap_v2 = db.snapshot()
-        commits_v2 = db.commits
-        async with _mock_http_client({"02024R1689-20260727": html_v2}) as client_v2:
-            await ingest_source(
-                client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
-            )
-        assert db.commits == commits_v2
-        assert db.snapshot() == snap_v2
-
-    asyncio.run(_run())
+    snap_v2 = db.snapshot()
+    commits_v2 = db.commits
+    async with _mock_http_client({"02024R1689-20260727": html_v2}) as client_v2:
+        await ingest_source(
+            client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+        )
+    assert db.commits == commits_v2
+    assert db.snapshot() == snap_v2
 
 
-def test_ingest_source_raises_if_returning_id_is_none() -> None:
+async def test_ingest_source_raises_if_returning_id_is_none() -> None:
     html = _make_html(num_art5_paragraphs=1)
     source = {"version": "original", "celex_id": "32024R1689"}
 
-    async def _run() -> None:
-        async with _mock_http_client({"32024R1689": html}) as http_client:
-            with pytest.raises(RuntimeError, match="Failed to upsert act"):
-                await ingest_source(
-                    http_client,
-                    cast(AsyncOpenAI, FakeEmbeddingClient()),
-                    InMemoryDB(force_none_act_id=True).sessionmaker(),
-                    source,
-                )
+    async with _mock_http_client({"32024R1689": html}) as http_client:
+        with pytest.raises(RuntimeError, match="Failed to upsert act"):
+            await ingest_source(
+                http_client,
+                cast(AsyncOpenAI, FakeEmbeddingClient()),
+                InMemoryDB(force_none_act_id=True).sessionmaker(),
+                source,
+            )
 
-            with pytest.raises(RuntimeError, match="Failed to upsert provision"):
-                await ingest_source(
-                    http_client,
-                    cast(AsyncOpenAI, FakeEmbeddingClient()),
-                    InMemoryDB(force_none_provision_id=True).sessionmaker(),
-                    source,
-                )
-
-    asyncio.run(_run())
+        with pytest.raises(RuntimeError, match="Failed to upsert provision"):
+            await ingest_source(
+                http_client,
+                cast(AsyncOpenAI, FakeEmbeddingClient()),
+                InMemoryDB(force_none_provision_id=True).sessionmaker(),
+                source,
+            )
 
 
-def test_main_runs_all_sources_and_is_repeatable(
+async def test_main_runs_all_sources_and_is_repeatable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db = InMemoryDB()
@@ -731,19 +720,19 @@ def test_main_runs_all_sources_and_is_repeatable(
         lambda **_: _mock_http_client(html_map),
     )
 
-    asyncio.run(ingest_module.main())
+    await ingest_module.main()
     assert set(db.acts.keys()) == {"original", "consolidated"}
     assert disposed["count"] == 1
     snap_first_run = db.snapshot()
     embed_calls_first_run = len(fake_openai.calls)
 
-    asyncio.run(ingest_module.main())
+    await ingest_module.main()
     assert disposed["count"] == 2
     assert db.snapshot() == snap_first_run
     assert len(fake_openai.calls) == embed_calls_first_run
 
 
-def test_main_exits_cleanly_on_http_and_openai_errors(
+async def test_main_exits_cleanly_on_http_and_openai_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     disposed = {"count": 0}
@@ -767,7 +756,7 @@ def test_main_exits_cleanly_on_http_and_openai_errors(
         lambda **_: _mock_http_client({}, status=500),
     )
     with pytest.raises(SystemExit) as exc_http:
-        asyncio.run(ingest_module.main())
+        await ingest_module.main()
     assert exc_http.value.code == 1
     assert disposed["count"] == 1
 
@@ -782,44 +771,41 @@ def test_main_exits_cleanly_on_http_and_openai_errors(
     )
     monkeypatch.setattr(ingest_module, "ingest_source", fail_ingest)
     with pytest.raises(SystemExit) as exc_api:
-        asyncio.run(ingest_module.main())
+        await ingest_module.main()
     assert exc_api.value.code == 1
     assert disposed["count"] == 2
 
 
-def test_ingest_source_raises_on_empty_extraction_without_poisoning_act() -> None:
+async def test_ingest_source_raises_on_empty_extraction_without_poisoning_act() -> None:
     html_valid = _make_html(num_art5_paragraphs=2)
     html_empty = "<html><body><h1>Maintenance</h1></body></html>"
     source = {"version": "consolidated", "celex_id": "02024R1689-20260727"}
     db = InMemoryDB()
     fake_openai = FakeEmbeddingClient()
 
-    async def _run() -> None:
-        async with _mock_http_client({"02024R1689-20260727": html_valid}) as client_v1:
+    async with _mock_http_client({"02024R1689-20260727": html_valid}) as client_v1:
+        await ingest_source(
+            client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+        )
+    snap_before = db.snapshot()
+    embed_calls_before = len(fake_openai.calls)
+    commits_before = db.commits
+
+    async with _mock_http_client({"02024R1689-20260727": html_empty}) as client_bad:
+        with pytest.raises(RuntimeError, match="No provisions extracted"):
             await ingest_source(
-                client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), source
+                client_bad,
+                cast(AsyncOpenAI, fake_openai),
+                db.sessionmaker(),
+                source,
             )
-        snap_before = db.snapshot()
-        embed_calls_before = len(fake_openai.calls)
-        commits_before = db.commits
 
-        async with _mock_http_client({"02024R1689-20260727": html_empty}) as client_bad:
-            with pytest.raises(RuntimeError, match="No provisions extracted"):
-                await ingest_source(
-                    client_bad,
-                    cast(AsyncOpenAI, fake_openai),
-                    db.sessionmaker(),
-                    source,
-                )
-
-        assert db.commits == commits_before
-        assert len(fake_openai.calls) == embed_calls_before
-        assert db.snapshot() == snap_before
-
-    asyncio.run(_run())
+    assert db.commits == commits_before
+    assert len(fake_openai.calls) == embed_calls_before
+    assert db.snapshot() == snap_before
 
 
-def test_ingest_source_deletes_removed_provisions_only_for_updated_act() -> None:
+async def test_ingest_source_deletes_removed_provisions_only_for_updated_act() -> None:
     html_full = _make_html(num_art5_paragraphs=2)
     html_without_annex = """
     <html><body>
@@ -841,36 +827,33 @@ def test_ingest_source_deletes_removed_provisions_only_for_updated_act() -> None
     db = InMemoryDB()
     fake_openai = FakeEmbeddingClient()
 
-    async def _run() -> None:
-        async with _mock_http_client(
-            {"32024R1689": html_full, "02024R1689-20260727": html_full}
-        ) as client_v1:
-            await ingest_source(
-                client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), orig
-            )
-            await ingest_source(
-                client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), cons
-            )
+    async with _mock_http_client(
+        {"32024R1689": html_full, "02024R1689-20260727": html_full}
+    ) as client_v1:
+        await ingest_source(
+            client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), orig
+        )
+        await ingest_source(
+            client_v1, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), cons
+        )
 
-        orig_act_id = db.acts["original"]["id"]
-        cons_act_id = db.acts["consolidated"]["id"]
-        removed_prov_id = db.provisions[(cons_act_id, "anx_III")]["id"]
+    orig_act_id = db.acts["original"]["id"]
+    cons_act_id = db.acts["consolidated"]["id"]
+    removed_prov_id = db.provisions[(cons_act_id, "anx_III")]["id"]
 
-        async with _mock_http_client(
-            {"02024R1689-20260727": html_without_annex}
-        ) as client_v2:
-            await ingest_source(
-                client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), cons
-            )
+    async with _mock_http_client(
+        {"02024R1689-20260727": html_without_annex}
+    ) as client_v2:
+        await ingest_source(
+            client_v2, cast(AsyncOpenAI, fake_openai), db.sessionmaker(), cons
+        )
 
-        assert (cons_act_id, "anx_III") not in db.provisions
-        assert not any(k[0] == removed_prov_id for k in db.chunks)
-        assert (orig_act_id, "anx_III") in db.provisions
-
-    asyncio.run(_run())
+    assert (cons_act_id, "anx_III") not in db.provisions
+    assert not any(k[0] == removed_prov_id for k in db.chunks)
+    assert (orig_act_id, "anx_III") in db.provisions
 
 
-def test_ingest_source_reingests_when_embedding_model_changes(
+async def test_ingest_source_reingests_when_embedding_model_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     html = _make_html(num_art5_paragraphs=2)
@@ -878,23 +861,20 @@ def test_ingest_source_reingests_when_embedding_model_changes(
     db = InMemoryDB()
     fake_openai = FakeEmbeddingClient()
 
-    async def _run() -> None:
-        async with _mock_http_client({"32024R1689": html}) as http_client:
-            await ingest_source(
-                http_client,
-                cast(AsyncOpenAI, fake_openai),
-                db.sessionmaker(),
-                source,
-            )
-            assert db.commits == 1
+    async with _mock_http_client({"32024R1689": html}) as http_client:
+        await ingest_source(
+            http_client,
+            cast(AsyncOpenAI, fake_openai),
+            db.sessionmaker(),
+            source,
+        )
+        assert db.commits == 1
 
-            monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
-            await ingest_source(
-                http_client,
-                cast(AsyncOpenAI, fake_openai),
-                db.sessionmaker(),
-                source,
-            )
-            assert db.commits == 2
-
-    asyncio.run(_run())
+        monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+        await ingest_source(
+            http_client,
+            cast(AsyncOpenAI, fake_openai),
+            db.sessionmaker(),
+            source,
+        )
+        assert db.commits == 2

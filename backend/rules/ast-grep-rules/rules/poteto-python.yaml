@@ -40,11 +40,11 @@ id: poteto-no-asyncio-run-in-app
 language: Python
 severity: error
 message: >-
-  asyncio.run() is banned in app runtime code because uvicorn already owns
-  the event loop. Make the caller async and await the coroutine instead.
+  asyncio.run() is banned outside CLI entrypoints and Hypothesis tests. Make
+  the caller or pytest test async and await the coroutine instead.
 ignores:
   - "**/migrations/**"
   - "**/jobs/ingest/**"
-  - "**/tests/**"
+  - "**/tests/test_properties.py"
 rule:
   pattern: asyncio.run($$$)

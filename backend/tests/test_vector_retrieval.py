@@ -1,4 +1,3 @@
-import asyncio
 from typing import Any, cast
 
 import pytest
@@ -47,12 +46,12 @@ def _make_retriever(
     return retriever, session
 
 
-def test_vector_retriever_defaults_ef_search_and_disables_iterative_scan_unfiltered() -> (
+async def test_vector_retriever_defaults_ef_search_and_disables_iterative_scan_unfiltered() -> (
     None
 ):
     retriever, session = _make_retriever()
 
-    asyncio.run(retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=10)))
+    await retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=10))
 
     assert len(session.executed) == 2
     config_stmt, config_params = session.executed[0]
@@ -61,16 +60,16 @@ def test_vector_retriever_defaults_ef_search_and_disables_iterative_scan_unfilte
     assert config_params == {"ef_search": "40", "iterative_scan": "off"}
 
 
-def test_vector_retriever_raises_ef_search_for_large_top_k() -> None:
+async def test_vector_retriever_raises_ef_search_for_large_top_k() -> None:
     retriever, session = _make_retriever()
 
-    asyncio.run(retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=80)))
+    await retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=80))
 
     _, config_params = session.executed[0]
     assert config_params == {"ef_search": "80", "iterative_scan": "off"}
 
 
-def test_vector_retriever_enables_iterative_scan_when_filters_present() -> None:
+async def test_vector_retriever_enables_iterative_scan_when_filters_present() -> None:
     retriever, session = _make_retriever()
     request = RetrievalRequest(
         query="high risk ai",
@@ -78,21 +77,19 @@ def test_vector_retriever_enables_iterative_scan_when_filters_present() -> None:
         filters=RetrievalFilters(section_type="annex"),
     )
 
-    asyncio.run(retriever.retrieve(request))
+    await retriever.retrieve(request)
 
     _, config_params = session.executed[0]
     assert config_params == {"ef_search": "40", "iterative_scan": "strict_order"}
 
 
-def test_vector_retriever_clamps_ef_search_and_enables_iterative_scan_above_max() -> (
+async def test_vector_retriever_clamps_ef_search_and_enables_iterative_scan_above_max() -> (
     None
 ):
     retriever, session = _make_retriever()
 
-    asyncio.run(
-        retriever.retrieve(
-            RetrievalRequest(query="high risk ai", top_k=MAX_HNSW_EF_SEARCH + 200)
-        )
+    await retriever.retrieve(
+        RetrievalRequest(query="high risk ai", top_k=MAX_HNSW_EF_SEARCH + 200)
     )
 
     _, config_params = session.executed[0]
@@ -102,12 +99,12 @@ def test_vector_retriever_clamps_ef_search_and_enables_iterative_scan_above_max(
     }
 
 
-def test_vector_retriever_respects_custom_ef_search_floor_and_validates_bounds() -> (
+async def test_vector_retriever_respects_custom_ef_search_floor_and_validates_bounds() -> (
     None
 ):
     retriever, session = _make_retriever(ef_search=100)
 
-    asyncio.run(retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=10)))
+    await retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=10))
 
     _, config_params = session.executed[0]
     assert config_params == {"ef_search": "100", "iterative_scan": "off"}

@@ -1,4 +1,3 @@
-import asyncio
 from typing import Any, cast
 
 import pytest
@@ -46,7 +45,9 @@ def _sample_chunk(*, chunk_id: int | None) -> Chunk:
     )
 
 
-def test_bm25_retriever_builds_match_any_query_with_filters_and_maps_chunks() -> None:
+async def test_bm25_retriever_builds_match_any_query_with_filters_and_maps_chunks() -> (
+    None
+):
     valid_chunk = _sample_chunk(chunk_id=7)
     missing_id_chunk = _sample_chunk(chunk_id=None)
     session = RecordingSession([(valid_chunk, 4.25), (missing_id_chunk, 1.0)])
@@ -63,7 +64,7 @@ def test_bm25_retriever_builds_match_any_query_with_filters_and_maps_chunks() ->
         ),
     )
 
-    results = asyncio.run(retriever.retrieve(request))
+    results = await retriever.retrieve(request)
 
     assert len(session.executed) == 1
     sql = str(session.executed[0].compile(compile_kwargs={"literal_binds": True}))

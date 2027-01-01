@@ -1,4 +1,3 @@
-import asyncio
 from typing import Any
 
 import pytest
@@ -65,7 +64,7 @@ class _FakeDecisionClient:
         return self.response
 
 
-def test_classify_use_case_narrows_winning_tier_citations_in_one_call() -> None:
+async def test_classify_use_case_narrows_winning_tier_citations_in_one_call() -> None:
     store = _make_store()
     client = _FakeDecisionClient(
         DecisionResponse(
@@ -91,8 +90,8 @@ def test_classify_use_case_narrows_winning_tier_citations_in_one_call() -> None:
         )
     )
 
-    result = asyncio.run(
-        classify_use_case("AI system that ranks job applicants' CVs.", store, client)
+    result = await classify_use_case(
+        "AI system that ranks job applicants' CVs.", store, client
     )
 
     assert isinstance(result, RiskClassification)
@@ -103,7 +102,7 @@ def test_classify_use_case_narrows_winning_tier_citations_in_one_call() -> None:
     assert [c.eli_id for c in result.citations] == ["art_6", "anx_III"]
 
 
-def test_classify_use_case_falls_back_to_all_tier_citations_when_none_meet_threshold() -> (
+async def test_classify_use_case_falls_back_to_all_tier_citations_when_none_meet_threshold() -> (
     None
 ):
     store = _make_store()
@@ -131,22 +130,22 @@ def test_classify_use_case_falls_back_to_all_tier_citations_when_none_meet_thres
         )
     )
 
-    result = asyncio.run(classify_use_case("Borderline scoring tool.", store, client))
+    result = await classify_use_case("Borderline scoring tool.", store, client)
 
     assert result.category == "high_risk"
     assert [c.eli_id for c in result.citations] == ["art_6", "anx_I", "anx_III"]
 
 
-def test_classify_use_case_rejects_unready_store() -> None:
+async def test_classify_use_case_rejects_unready_store() -> None:
     client = _FakeDecisionClient(DecisionResponse(model_name="gpt-6-luna", answers={}))
 
     with pytest.raises(ToolError, match="art_5"):
-        asyncio.run(classify_use_case("Chatbot", RiskReferenceStore(), client))
+        await classify_use_case("Chatbot", RiskReferenceStore(), client)
 
     assert client.requests == []
 
 
-def test_classify_use_case_rejects_unexpected_decision_payload() -> None:
+async def test_classify_use_case_rejects_unexpected_decision_payload() -> None:
     store = _make_store()
     client = _FakeDecisionClient(
         DecisionResponse(
@@ -156,10 +155,10 @@ def test_classify_use_case_rejects_unexpected_decision_payload() -> None:
     )
 
     with pytest.raises(UnexpectedModelBehavior):
-        asyncio.run(classify_use_case("Chatbot", store, client))
+        await classify_use_case("Chatbot", store, client)
 
 
-def test_load_risk_reference_store_loads_and_orders_provisions() -> None:
+async def test_load_risk_reference_store_loads_and_orders_provisions() -> None:
     act = Act(
         id=1,
         version="consolidated",
@@ -203,10 +202,10 @@ def test_load_risk_reference_store_loads_and_orders_provisions() -> None:
             return _Res()
 
     session: Any = _FakeSession()
-    empty = asyncio.run(load_risk_reference_store(session, None))
+    empty = await load_risk_reference_store(session, None)
     assert not empty.is_ready
 
-    partial = asyncio.run(load_risk_reference_store(session, "consolidated"))
+    partial = await load_risk_reference_store(session, "consolidated")
     assert [p.eli_id for p in partial.provisions] == ["art_5", "art_50"]
     assert not partial.is_ready
     assert partial.missing_eli_ids == ("art_6", "anx_I", "anx_III", "art_95")

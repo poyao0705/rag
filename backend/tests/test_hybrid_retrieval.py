@@ -1,5 +1,3 @@
-import asyncio
-
 import pytest
 import structlog.testing
 
@@ -38,7 +36,7 @@ def _make_chunk(chunk_id: int, score: float, provision_id: int) -> RetrievedChun
     )
 
 
-def test_hybrid_retriever_logs_branch_ranks_and_scores() -> None:
+async def test_hybrid_retriever_logs_branch_ranks_and_scores() -> None:
     bm25_results = [
         _make_chunk(chunk_id=10, score=12.5, provision_id=1),
         _make_chunk(chunk_id=20, score=8.0, provision_id=2),
@@ -55,8 +53,8 @@ def test_hybrid_retriever_logs_branch_ranks_and_scores() -> None:
     )
 
     with structlog.testing.capture_logs() as logs:
-        results = asyncio.run(
-            retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=3))
+        results = await retriever.retrieve(
+            RetrievalRequest(query="high risk ai", top_k=3)
         )
 
     assert [chunk.chunk_id for chunk in results] == [20, 10, 30]
@@ -135,7 +133,7 @@ def test_hybrid_retriever_requires_session_and_embedder_without_branches() -> No
         HybridRetriever()
 
 
-def test_hybrid_retriever_embeds_query_before_touching_db_session() -> None:
+async def test_hybrid_retriever_embeds_query_before_touching_db_session() -> None:
     events: list[str] = []
 
     class _TrackingBranch:
@@ -150,5 +148,5 @@ def test_hybrid_retriever_embeds_query_before_touching_db_session() -> None:
         bm25=_TrackingBranch("bm25"),
         vector=_TrackingBranch("vector"),
     )
-    asyncio.run(retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=5)))
+    await retriever.retrieve(RetrievalRequest(query="high risk ai", top_k=5))
     assert events == ["vector", "bm25"]
