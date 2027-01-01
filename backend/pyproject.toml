@@ -18,6 +18,7 @@ dev = [
   "migrations",
   "mypy>=2.5.0",
   "pre-commit>=4.7.0",
+  "pydantic-evals[pytest]>=2.82.0",
   "pytest>=9.2.0",
   "rag-core[db]",
   "ruff>=0.17.8",

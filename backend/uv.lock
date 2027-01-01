@@ -1941,6 +1941,29 @@ wheels = [
 ]
 
 [[package]]
+name = "pydantic-evals"
+version = "2.82.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "logfire-api" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "pydantic-ai-slim" },
+    { name = "pyyaml" },
+    { name = "rich" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c6/55/3f6e6478d56e266f9462feee63f901ef6fe592c4cc342e879f47e06c2a77/pydantic_evals-2.82.0.tar.gz", hash = "sha256:cc36a1516965fc6c183f3c392b4a08934eac3d641187cf185af0304ab010f6de", size = 118131, upload-time = "2026-12-16T22:56:33.036Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ea/2e/45d0cac2ce9bb0f9efbf051f274827a335c885c2f487f8dd13205274ed19/pydantic_evals-2.82.0-py3-none-any.whl", hash = "sha256:0a90c63a7d29d8a59032d80eb8970bde36dfbf8914bc79eb0d03310a24905ffc", size = 134697, upload-time = "2026-12-16T22:56:20.061Z" },
+]
+
+[package.optional-dependencies]
+pytest = [
+    { name = "pytest" },
+]
+
+[[package]]
 name = "pydantic-extra-types"
 version = "2.11.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2163,6 +2186,7 @@ dev = [
     { name = "migrations" },
     { name = "mypy" },
     { name = "pre-commit" },
+    { name = "pydantic-evals", extra = ["pytest"] },
     { name = "pytest" },
     { name = "rag-core", extra = ["db"] },
     { name = "ruff" },
@@ -2180,6 +2204,7 @@ dev = [
     { name = "migrations", virtual = "migrations" },
     { name = "mypy", specifier = ">=2.5.0" },
     { name = "pre-commit", specifier = ">=4.7.0" },
+    { name = "pydantic-evals", extras = ["pytest"], specifier = ">=2.82.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "rag-core", extras = ["db"], editable = "packages/rag-core" },
     { name = "ruff", specifier = ">=0.17.8" },
