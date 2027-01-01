@@ -35,6 +35,7 @@ migrations = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-p pydantic_evals.pytest -m 'not eval'"
 
 [tool.ruff]
 target-version = "py315"
